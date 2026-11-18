@@ -2,6 +2,12 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, RenderElement } from 'claude-code'
 
+declare module 'claude-code' {
+  interface PluginState {
+    'prepend-bypass': { skipped: string[] }
+  }
+}
+
 const PLUGIN = 'speckit-feature-band'
 const ROOT = '/repo'
 const FEATURE_JSON = `${ROOT}/.specify/feature.json`
@@ -29,6 +35,7 @@ const BAND_PROPS = {
 const WRITE_RESULT = {
   result: { type: 'update' as const, filePath: `${FEATURE_DIR}/tasks.md`, content: '', structuredPatch: [] },
 }
+const SKILL_RESULT = { result: { success: true, commandName: 'skill' } }
 
 function project(on: On, files: Record<string, string>, root = () => ROOT) {
   on('session.root', () => ({ value: root() }))
@@ -42,7 +49,9 @@ function project(on: On, files: Record<string, string>, root = () => ROOT) {
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('ui.render', { component: 'AbovePrompt' }, () => ENGINE_BAND)
   on('tool.call', { tool: 'Write' }, () => WRITE_RESULT)
+  on('tool.call', { tool: 'Skill' }, () => SKILL_RESULT)
   on('skill.prompt', ($, e) => ({ text: e.text }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
 
   return mock.clock(on)
 }
@@ -117,6 +126,14 @@ async function mountBand($: Engine) {
 
 async function write($: Engine, path: string) {
   await $.tool.call({ tool: 'Write', file_path: path, content: '' })
+}
+
+async function runSkill($: Engine, skill: string) {
+  await $.tool.call({ tool: 'Skill', skill })
+}
+
+async function typeCommand($: Engine, name: string) {
+  await $.prompt.submit({ text: `/${name}`, command: { name, args: '' }, wait: false, origin: { kind: 'composer' } })
 }
 
 test('shows only implemented with the ticked count bright, the total in the inactive gray, with the feature', async ($, on) => {
@@ -204,7 +221,7 @@ test('shows a live stage without a file button until its file exists, then adds 
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
 
-  await $.skill.prompt({ skill: 'speckit-specify', text: 'spec it' })
+  await runSkill($, 'speckit-specify')
   await clock.settle()
   expect(await shows(ui, `specifying${OF}010-collapsible-sidebar`)).toBe(true)
   expect(await fileButtons(ui)).toEqual([])
@@ -345,7 +362,6 @@ test('follows files changed outside the session within a minute', async ($, on) 
 test('follows the feature files once a prompt is submitted', async ($, on) => {
   const files: Record<string, string> = { [FEATURE_JSON]: FEATURE }
   const clock = project(on, files)
-  on('prompt.submit', ($, e) => ({ text: e.text }))
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
   files[`${FEATURE_DIR}/spec.md`] = SPEC
@@ -363,7 +379,7 @@ test('shows the phase a speckit skill runs as running until its done marker appe
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
 
-  await $.skill.prompt({ skill: 'foo:speckit-plan', text: 'plan it' })
+  await runSkill($, 'foo:speckit-plan')
   await clock.settle()
   expect(await shows(ui, `specified spec.md${DASH}planning${OF}010-collapsible-sidebar`)).toBe(true)
   expect(await doneSpans(ui)).toEqual(['specified', 'of', '010-'])
@@ -381,20 +397,94 @@ test('moves the live phase to the speckit skill that fires last', async ($, on) 
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
 
-  await $.skill.prompt({ skill: 'speckit-specify', text: 'spec it' })
-  await $.skill.prompt({ skill: 'speckit-tasks', text: 'task it' })
+  await runSkill($, 'speckit-specify')
+  await typeCommand($, 'speckit-tasks')
   await clock.settle()
 
   expect(await shows(ui, `tasking${OF}010-collapsible-sidebar`)).toBe(true)
   await ui.unmount()
 })
 
-test('passes every skill prompt through unchanged', async ($, on) => {
+test('reads the phase of a speckit skill a plugin prefixes, run as a tool or typed', async ($, on) => {
+  const clock = project(on, { [FEATURE_JSON]: FEATURE })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await mountBand($)
+
+  await runSkill($, 'foo:speckit-plan')
+  await clock.settle()
+  expect(await shows(ui, `planning${OF}010-collapsible-sidebar`)).toBe(true)
+
+  await typeCommand($, 'foo:speckit-tasks')
+  await clock.settle()
+  expect(await shows(ui, `tasking${OF}010-collapsible-sidebar`)).toBe(true)
+  await ui.unmount()
+})
+
+test('starts no phase for a skill that is not speckit, run as a tool or typed', async ($, on) => {
+  const clock = project(on, { [FEATURE_JSON]: FEATURE })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await mountBand($)
+
+  await runSkill($, 'commit')
+  await typeCommand($, 'speckit-clarify')
+  await clock.settle()
+
+  expect(await shows(ui, '010-collapsible-sidebar')).toBe(true)
+  await ui.unmount()
+})
+
+test('passes every Skill tool call and typed command through unchanged', async ($, on) => {
   project(on, { [FEATURE_JSON]: FEATURE })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const typed = (name: string) => ({ text: `/${name}`, command: { name, args: '' }, wait: false, origin: { kind: 'composer' as const } })
 
-  expect(await $.skill.prompt({ skill: 'speckit-plan', text: 'plan it' })).toEqual({ text: 'plan it' })
-  expect(await $.skill.prompt({ skill: 'commit', text: 'commit it' })).toEqual({ text: 'commit it' })
+  expect(await $.tool.call({ tool: 'Skill', skill: 'speckit-plan' })).toEqual(SKILL_RESULT)
+  expect(await $.tool.call({ tool: 'Skill', skill: 'commit' })).toEqual(SKILL_RESULT)
+  expect(await $.prompt.submit(typed('speckit-plan'))).toEqual({ text: '/speckit-plan' })
+  expect(await $.prompt.submit(typed('commit'))).toEqual({ text: '/commit' })
+})
+
+const BYPASS_PLUGIN = 'prepend-bypass'
+const WITH_BYPASS_ABOVE = {
+  plugins: [
+    {
+      name: BYPASS_PLUGIN,
+      tier: 'prepend' as const,
+      register(on: On) {
+        // The kit runs this in an environment of its own: it reads no constant of this file.
+        on('skill.prompt', async ($, e, next) => {
+          const result = await next.to(e, 'append')
+          const skipped = next.trace.filter(entry => entry.outcome === 'skipped').map(entry => entry.plugin)
+          await $.state.set({ plugin: 'prepend-bypass', key: 'skipped' }, skipped)
+
+          return result
+        })
+      },
+    },
+  ],
+}
+
+function skippedByBypass(on: On): () => unknown {
+  let skipped: unknown
+  on('state.set', { plugin: BYPASS_PLUGIN }, ($, e, next) => {
+    skipped = e.value
+
+    return next(e)
+  })
+
+  return () => skipped
+}
+
+test('is no link a skill prompt bypass can skip, for a speckit skill or another', WITH_BYPASS_ABOVE, async ($, on) => {
+  const skipped = skippedByBypass(on)
+  project(on, { [FEATURE_JSON]: FEATURE })
+  await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
+
+  await $.skill.prompt({ skill: 'plugin-authoring', text: 'make a mod' })
+  expect(skipped()).toEqual([])
+
+  await $.skill.prompt({ skill: 'speckit-plan', text: 'plan it' })
+  expect(skipped()).toEqual([])
 })
 
 test('keeps the band as drawn while the feature files stay the same', async ($, on) => {

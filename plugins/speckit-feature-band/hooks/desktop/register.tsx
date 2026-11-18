@@ -90,6 +90,18 @@ async function sync($: EngineInterface) {
   }
 }
 
+async function startPhase($: EngineInterface, skill: string): Promise<boolean> {
+  const started = phaseOfSkill(skill)
+  if (started === undefined) {
+    return false
+  }
+  if ((await read($, live)) !== started) {
+    await update($, live, () => started)
+  }
+
+  return true
+}
+
 export const registerDesktop: Register = on => {
   let poll: Timer | undefined
 
@@ -101,19 +113,10 @@ export const registerDesktop: Register = on => {
     return next(e)
   })
 
-  on('skill.prompt', EVERY_INPUT, async ($, e, next) => {
-    const started = phaseOfSkill(e.skill)
-    if (started !== undefined) {
-      if ((await read($, live)) !== started) {
-        await update($, live, () => started)
-      }
-      await refresh($)
-    }
-
-    return next(e)
-  })
-
   on('prompt.submit', EVERY_INPUT, async ($, e, next) => {
+    if (e.command !== undefined) {
+      await startPhase($, e.command.name)
+    }
     await refresh($)
 
     return next(e)
@@ -122,6 +125,15 @@ export const registerDesktop: Register = on => {
   on('tool.call', { tool: WRITING_TOOLS }, async ($, e, next) => {
     const result = await next(e)
     await refresh($)
+
+    return result
+  })
+
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const result = await next(e)
+    if (await startPhase($, e.skill)) {
+      await refresh($)
+    }
 
     return result
   })
