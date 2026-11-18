@@ -17,15 +17,17 @@ const SPEC = '# Feature Specification: Sidebar\n\n## User Scenarios\n'
 const PLAN = '# Implementation Plan: Sidebar\n\n## Summary\n'
 const TASKS = '- [x] T001 Set up\n- [X] T002 Add model\n- [ ] T003 Wire the view\n'
 const NBSP = String.fromCharCode(0xa0)
-const DASH = `-${NBSP}${NBSP}`
+const BETWEEN_STAGES = `•${NBSP}${NBSP}${NBSP}`
 const OF = `of${NBSP}`
 const DONE_SPANS = ['specified', 'planned', 'of', '010-']
 const ONLY_FEATURE_DIM = ['of', '010-']
 const IMPLEMENTING_DIM = [' out of 3', 'of', '010-']
 const MARKDOWN_LINK = /\[([^\]]*)\]\(([^)]*)\)/g
 const ENGINE_BAND = { type: 'engine' as const, ref: 0 }
+const ENGINE_DRAWN = { type: 'engine', ref: expect.any(Number) }
 const BAND_PROPS = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 10,
   bodyColumns: 80,
@@ -156,7 +158,7 @@ test('lists the done phases dim, the feature bright, while nothing runs', async 
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
 
-  expect(await shows(ui, `specified spec.md${DASH}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
+  expect(await shows(ui, `specified spec.md${BETWEEN_STAGES}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
   expect(await doneSpans(ui)).toEqual(DONE_SPANS)
   expect(await dimSpans(ui)).toEqual(DONE_SPANS)
   await ui.unmount()
@@ -193,7 +195,7 @@ test('names the file of each done stage after its text with a dim button', async
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
 
-  expect(await shows(ui, `specified spec.md${DASH}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
+  expect(await shows(ui, `specified spec.md${BETWEEN_STAGES}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
   expect(await dimSpans(ui)).toEqual(DONE_SPANS)
   expect(await fileLinks(ui)).toEqual([])
   expect(await fileButtons(ui)).toEqual([
@@ -324,7 +326,8 @@ test('leaves the band to the survey while one holds it', async ($, on) => {
     props: { ...BAND_PROPS, hasSurvey: true },
   })
 
-  expect(await ui.drawn()).toEqual(ENGINE_BAND)
+  expect(await ui.drawn()).toEqual(ENGINE_DRAWN)
+  expect(await ui.keepsBeneath()).toBe(true)
   expect(await ui.find({ text: /010-collapsible-sidebar/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -340,7 +343,7 @@ test('follows the feature files once a Write tool call returns', async ($, on) =
   await write($, `${FEATURE_DIR}/plan.md`)
   await clock.settle()
 
-  expect(await shows(ui, `specified spec.md${DASH}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
+  expect(await shows(ui, `specified spec.md${BETWEEN_STAGES}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
   await ui.unmount()
 })
 
@@ -355,7 +358,7 @@ test('follows files changed outside the session within a minute', async ($, on) 
   expect(await shows(ui, `specified spec.md${OF}010-collapsible-sidebar`)).toBe(true)
 
   await clock.advance(1000)
-  expect(await shows(ui, `specified spec.md${DASH}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
+  expect(await shows(ui, `specified spec.md${BETWEEN_STAGES}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
   await ui.unmount()
 })
 
@@ -381,14 +384,14 @@ test('shows the phase a speckit skill runs as running until its done marker appe
 
   await runSkill($, 'foo:speckit-plan')
   await clock.settle()
-  expect(await shows(ui, `specified spec.md${DASH}planning${OF}010-collapsible-sidebar`)).toBe(true)
+  expect(await shows(ui, `specified spec.md${BETWEEN_STAGES}planning${OF}010-collapsible-sidebar`)).toBe(true)
   expect(await doneSpans(ui)).toEqual(['specified', 'of', '010-'])
   expect(await dimSpans(ui)).toEqual(['specified', 'of', '010-'])
 
   files[`${FEATURE_DIR}/plan.md`] = PLAN
   await write($, `${FEATURE_DIR}/plan.md`)
   await clock.settle()
-  expect(await shows(ui, `specified spec.md${DASH}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
+  expect(await shows(ui, `specified spec.md${BETWEEN_STAGES}planned plan.md${OF}010-collapsible-sidebar`)).toBe(true)
   await ui.unmount()
 })
 
@@ -517,7 +520,8 @@ test('gives the band back to the engine once feature.json is removed', async ($,
   await clock.settle()
   const ui = await mountBand($)
 
-  expect(await ui.drawn()).toEqual(ENGINE_BAND)
+  expect(await ui.drawn()).toEqual(ENGINE_DRAWN)
+  expect(await ui.keepsBeneath()).toBe(true)
   await ui.unmount()
 })
 
@@ -552,19 +556,22 @@ for (const [name, text] of [
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     const ui = await mountBand($)
 
-    expect(await ui.drawn()).toEqual(ENGINE_BAND)
+    expect(await ui.drawn()).toEqual(ENGINE_DRAWN)
+    expect(await ui.keepsBeneath()).toBe(true)
     await ui.unmount()
   })
 }
 
-test('keeps the band another plugin draws beneath, its own line after it', WITH_OTHER_BAND, async ($, on) => {
+test('keeps the row another plugin draws in the band beside its own', WITH_OTHER_BAND, async ($, on) => {
   project(on, inProgress())
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await mountBand($)
 
   const drawn = await ui.drawn()
-  expect(await rowCount(ui)).toBe(2)
-  expect('children' in drawn && drawn.children?.[0]).toEqual(expect.objectContaining(OTHER_BAND))
+  const rows = 'children' in drawn ? (drawn.children ?? []) : []
+  expect(rows).toHaveLength(2)
+  expect(rows).toContainEqual({ ...OTHER_BAND, part: { plugin: 'other-band' } })
+  expect(rows).toContainEqual(expect.objectContaining({ type: 'Box', part: { plugin: PLUGIN } }))
   expect(await shows(ui, `implemented 2  out of 3 tasks.md${OF}010-collapsible-sidebar`)).toBe(true)
   await ui.unmount()
 })

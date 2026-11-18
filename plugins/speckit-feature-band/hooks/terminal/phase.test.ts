@@ -111,7 +111,7 @@ describe('formatPhaseLine', () => {
 
     expect(line).toEqual({
       feature: '010-collapsible-sidebar',
-      parts: [{ text: 'implemented 2', aside: ' out of 3', running: true }],
+      parts: [{ text: 'implemented 2', aside: 'out of 3', running: true }],
     })
   })
 
@@ -154,7 +154,7 @@ describe('formatPhaseLine', () => {
 
   test('shows implemented 0 out of the total while the implement skill is live and no task is ticked', () => {
     expect(formatPhaseLine(detectPhases({ tasks: TASKS_NONE_DONE }), 'implement', 'f').parts).toEqual([
-      { text: 'implemented 0', aside: ' out of 2', running: true },
+      { text: 'implemented 0', aside: 'out of 2', running: true },
     ])
   })
 
@@ -187,7 +187,7 @@ describe('formatPhaseLine', () => {
     const allDone = { ...files, tasks: TASKS_ALL_DONE }
 
     expect(formatPhaseLine(detectPhases(files), null, 'f', phaseLinks(FOLDER, files)).parts).toEqual([
-      { text: 'implemented 2', aside: ' out of 3', running: true, link: TASKS_LINK },
+      { text: 'implemented 2', aside: 'out of 3', running: true, link: TASKS_LINK },
     ])
     expect(formatPhaseLine(detectPhases(allDone), null, 'f', phaseLinks(FOLDER, allDone)).parts).toEqual([
       { ...done('implemented'), link: TASKS_LINK },
