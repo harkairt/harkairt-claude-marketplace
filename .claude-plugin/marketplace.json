@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.22",
+  "version": "1.0.23",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -69,6 +69,11 @@
       "name": "jira-watch",
       "source": "./plugins/jira-watch",
       "description": "A plugin that watches Jira cards for new comments with a background script, so the session wakes only when a comment arrives. It also reports description and status changes. It starts one sub-session for each card in cards.txt, and for the subtasks of cards marked with (*) under the session of their parent, and reports sub-sessions of removed cards as stale. Data lives in the plugin data directory. Skills: /jira-watch."
+    },
+    {
+      "name": "brief-playbar",
+      "source": "./plugins/brief-playbar",
+      "description": "A mod that keeps the Brief section of Claude's last reply (a heading such as # 🧭 Brief) in the session's brief.md, and shows a playbar above the prompt in the desktop app while that file exists. Play reads the brief aloud with a text-to-speech service (macOS say for now), Pause holds it, and a label says when the brief was edited. Replacements before speech: <plugin data folder>/replacements.json, such as { \"wdyt?\": \"what do you think?\" }."
     }
   ]
 }

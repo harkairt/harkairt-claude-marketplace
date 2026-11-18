@@ -1,0 +1,15 @@
+{
+  "name": "brief-playbar",
+  "version": "0.1.0",
+  "description": "Keeps the Brief section of Claude's last reply (a heading such as # 🧭 Brief) in the session's brief.md, and shows a playbar above the prompt in the desktop app while that file exists: Play reads it aloud, Pause holds it, and a label says when it was edited. Replacements before speech: <plugin data folder>/replacements.json, a JSON object of word to spoken text, such as { \"wdyt?\": \"what do you think?\" }.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "tts": {
+      "type": "string",
+      "title": "Voice service",
+      "description": "The text-to-speech service that renders the brief. apple uses the macOS say voice.",
+      "default": "apple",
+      "options": ["apple"]
+    }
+  }
+}
