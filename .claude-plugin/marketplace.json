@@ -13,7 +13,7 @@
     {
       "name": "general",
       "source": "./plugins/general",
-      "description": "A plugin that defines opinionated general goodies."
+      "description": "A plugin that defines opinionated general goodies. Skills: /progi."
     },
     {
       "name": "caffeinate-claude",
