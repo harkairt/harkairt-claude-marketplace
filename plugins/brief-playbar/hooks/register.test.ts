@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, FoundElement } from 'claude-code/testing'
 import type { On, ProcessRunResult, TurnStepResult } from 'claude-code'
 
 const TRANSCRIPT = '/Users/me/.claude/projects/-Users-me-app/abc.jsonl'
@@ -20,13 +20,14 @@ const ENGINE_BAND = { type: 'engine' as const, ref: 0 }
 
 const AUDIO = '/Users/me/.claude/projects/-Users-me-app/abc/brief.aiff'
 const CONTROL = '/Users/me/.claude/projects/-Users-me-app/abc/brief.control'
+const RATE = '/Users/me/.claude/projects/-Users-me-app/abc/brief.rate'
 const DATA = '/Users/me/.claude/plugins/data/brief-playbar'
 const REPLACEMENTS = `${DATA}/replacements.json`
 const NOW = Date.UTC(2026, 10, 18, 12, 0)
 const MINUTE = 60_000
 const STEP_MS = 1_000
 const AUDIO_MS = 2 * STEP_MS
-const PLAYER_ARGV = ['osascript', '-l', 'JavaScript', expect.stringMatching(/\/brief-playbar\/bin\/player\.js$/), AUDIO, CONTROL]
+const PLAYER_ARGV = ['osascript', '-l', 'JavaScript', expect.stringMatching(/\/brief-playbar\/bin\/player\.js$/), AUDIO, CONTROL, RATE]
 
 type Brief = { text: string; mtimeMs: number }
 type Player = { argv: readonly string[]; playedMs: number; isEnded: boolean }
@@ -46,6 +47,7 @@ type World = {
   audioMs?: number
   playerError?: string
   playerFailure?: string
+  store?: Record<string, unknown>
 }
 
 function session(): World {
@@ -69,6 +71,12 @@ function say(world: World): ProcessRunResult {
 
 function seat(on: On, world: World) {
   const clock = mock.clock(on, { now: NOW })
+  on('store.get', ($, e) => ({ value: world.store?.[e.key] }))
+  on('store.set', ($, e) => {
+    world.store = { ...world.store, [e.key]: e.value }
+
+    return { value: undefined }
+  })
   on('session.info', () => ({ value: { transcriptPath: world.transcriptPath } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
@@ -98,6 +106,8 @@ function seat(on: On, world: World) {
     if (e.path === CONTROL) {
       world.control = e.text
       world.events.push(`control ${e.text}`)
+    } else if (e.path === RATE) {
+      world.events.push(`rate ${e.text}`)
     } else if (e.path === BRIEF) {
       world.brief = { text: e.text, mtimeMs: clock.now() }
       world.events.push('brief written')
@@ -255,7 +265,7 @@ test('the end of a turn shows a brief file that changed in another way', async (
 
   await complete($, 'No brief here.')
 
-  expect(await ui.find({ type: 'Button', key: 'play' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'play-pause' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -264,7 +274,7 @@ test('a new brief leaves a running player as it is, and the next Play reads the 
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
-  const first = ui.press({ key: 'play' })
+  const first = ui.press({ key: 'play-pause' })
   await clock.settle()
 
   await clock.advance(MINUTE)
@@ -272,9 +282,9 @@ test('a new brief leaves a running player as it is, and the next Play reads the 
 
   expect(world.control).toBe('play')
   expect(world.players[0]?.isEnded).toBe(false)
-  expect(await ui.find({ type: 'Text', text: 'playing' })).toBeDefined()
-  await ui.press({ key: 'pause' })
-  const second = ui.press({ key: 'play' })
+  expect(await buttons(ui)).toEqual(PLAYING)
+  await ui.press({ key: 'play-pause' })
+  const second = ui.press({ key: 'play-pause' })
   await clock.advance(STEP_MS)
   expect(world.runs.map(run => run.stdin)).toEqual(['Done.', 'Shipped.'])
   world.control = 'stop'
@@ -287,14 +297,33 @@ function mountBand($: Engine, surface: (typeof SURFACES)[number] = 'desktop', pr
   return $.ui.mount({ plugin: PLUGIN, surface, component: 'AbovePrompt', props })
 }
 
-test('draws a Play and a Pause button in the band above the prompt on the desktop', async ($, on) => {
+type Band = Awaited<ReturnType<typeof mountBand>>
+
+const IDLE = ['(⏹)', '▶ Play', '1x']
+const PLAYING = ['⏹', '⏸ Pause', '1x']
+const PAUSED = ['⏹', '▶ Play', '1x']
+
+function shown(element: FoundElement): string {
+  return element.type === 'Button' && element.props.dimColor === true ? `(${element.text})` : element.text
+}
+
+async function band(ui: Band): Promise<string[]> {
+  const elements = await ui.findAll({})
+
+  return elements.filter(element => element.type === 'Button' || element.type === 'Text').map(shown)
+}
+
+async function buttons(ui: Band): Promise<string[]> {
+  return (await ui.findAll({ type: 'Button' })).map(shown)
+}
+
+test('draws Stop, Play, the speed and the edit time in the band above the prompt on the desktop; a dim button is in brackets', async ($, on) => {
   seat(on, session())
   await start($)
 
   const ui = await mountBand($, 'desktop')
 
-  expect((await ui.find({ type: 'Button', key: 'play' }))?.text).toBe('▶ Play')
-  expect((await ui.find({ type: 'Button', key: 'pause' }))?.text).toBe('⏸ Pause')
+  expect(await band(ui)).toEqual(['(⏹)', '▶ Play', '1x', 'edited just now'])
   await ui.unmount()
 })
 
@@ -357,10 +386,10 @@ for (const held of ['playing', 'paused'] as const) {
     const clock = seat(on, world)
     await start($)
     const ui = await mountBand($)
-    const pressed = ui.press({ key: 'play' })
+    const pressed = ui.press({ key: 'play-pause' })
     await clock.settle()
     if (held === 'paused') {
-      await ui.press({ key: 'pause' })
+      await ui.press({ key: 'play-pause' })
     }
 
     world.brief = undefined
@@ -372,8 +401,7 @@ for (const held of ['playing', 'paused'] as const) {
     expect((await ui.drawn()).type).toBe('engine')
     world.brief = { text: '> New.\n', mtimeMs: clock.now() }
     await clock.advance(30_000)
-    expect(await activeButtons(ui)).toEqual(['play'])
-    expect(await ui.find({ type: 'Text', text: /playing|paused/ })).toBeUndefined()
+    expect(await band(ui)).toEqual(['(⏹)', '▶ Play', '1x', 'edited just now'])
     await ui.unmount()
   })
 }
@@ -417,7 +445,7 @@ test('Play uses the service the tts option names', { options: { tts: 'apple' } }
   await start($)
   const ui = await mountBand($)
 
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
 
   expect(world.runs).toEqual([{ argv: ['say', '-o', AUDIO], stdin: 'Done.' }])
@@ -432,61 +460,51 @@ test('Play reads the brief aloud: say renders it, the player plays it', async ($
   await start($)
   const ui = await mountBand($)
 
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
 
   expect(world.runs).toEqual([{ argv: ['say', '-o', AUDIO], stdin: 'Login fixed: useAuth to useSession.' }])
-  expect(world.events).toEqual(['say', 'control play', 'player 1 started'])
+  expect(world.events).toEqual(['say', 'rate 1', 'control play', 'player 1 started'])
   expect(world.players.map(player => player.argv)).toEqual([PLAYER_ARGV])
-  expect(await ui.find({ type: 'Text', text: 'playing' })).toBeDefined()
+  expect(await buttons(ui)).toEqual(PLAYING)
   await clock.advance(AUDIO_MS)
   await pressed
   await ui.unmount()
 })
 
-test('Play shows a progress element while the service prepares the audio', async ($, on) => {
-  const world = { ...session(), brief: { text: '> Done.\n', mtimeMs: 1 }, sayMs: STEP_MS }
+test('while the service prepares the audio, Play is dim and a press on it does nothing; no progress shows', async ($, on) => {
+  const world = { ...session(), sayMs: STEP_MS }
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
 
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
 
-  expect(await ui.find({ type: 'Text', text: /^preparing… Running…$/ })).toBeDefined()
+  expect(await band(ui)).toEqual(['(⏹)', '(▶ Play)', '1x', 'edited just now'])
+  await ui.press({ key: 'play-pause' })
   expect(world.players).toEqual([])
   await clock.advance(STEP_MS)
-  expect(await ui.find({ type: 'Text', text: /preparing/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: 'playing' })).toBeDefined()
+  expect(world.runs).toHaveLength(1)
+  expect(world.players).toHaveLength(1)
   await clock.advance(AUDIO_MS)
   await pressed
   await ui.unmount()
 })
 
-async function activeButtons(ui: Awaited<ReturnType<typeof mountBand>>): Promise<string[]> {
-  const buttons = await ui.findAll({ type: 'Button' })
-
-  return buttons.filter(button => button.props.dimColor !== true).map(button => String(button.key))
-}
-
-test('only the buttons that act now are active, and a press on another does nothing', async ($, on) => {
-  const world = { ...session(), brief: { text: '> Done.\n', mtimeMs: 1 }, sayMs: STEP_MS }
+test('while playing, Pause shows in place of Play; a press on it pauses and Play shows again; no status text shows', async ($, on) => {
+  const world = session()
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
-  expect(await activeButtons(ui)).toEqual(['play'])
 
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
-  expect(await activeButtons(ui)).toEqual([])
-  await ui.press({ key: 'pause' })
-  await clock.advance(STEP_MS)
-  expect(await activeButtons(ui)).toEqual(['pause'])
-  await ui.press({ key: 'play' })
-  expect(world.runs).toHaveLength(1)
-  await ui.press({ key: 'pause' })
-  expect(await activeButtons(ui)).toEqual(['play'])
+  expect(await band(ui)).toEqual(['⏹', '⏸ Pause', '1x', 'edited just now'])
+  await ui.press({ key: 'play-pause' })
 
+  expect(world.control).toBe('pause')
+  expect(await band(ui)).toEqual(['⏹', '▶ Play', '1x', 'edited just now'])
   world.control = 'stop'
   await clock.advance(STEP_MS)
   await pressed
@@ -498,14 +516,14 @@ test('the status clears once the brief has played to its end', async ($, on) => 
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
 
   await clock.advance(AUDIO_MS)
   await pressed
 
   expect(world.players[0]?.isEnded).toBe(true)
-  expect(await ui.find({ type: 'Text', text: 'playing' })).toBeUndefined()
+  expect(await buttons(ui)).toEqual(IDLE)
   await ui.unmount()
 })
 
@@ -514,35 +532,179 @@ test('Pause holds the player where it is', async ($, on) => {
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
 
-  await ui.press({ key: 'pause' })
+  await ui.press({ key: 'play-pause' })
   await clock.advance(AUDIO_MS)
 
   expect(world.control).toBe('pause')
   expect(world.players[0]).toMatchObject({ isEnded: false, playedMs: 0 })
-  expect(await ui.find({ type: 'Text', text: 'paused' })).toBeDefined()
+  expect(await buttons(ui)).toEqual(PAUSED)
   world.control = 'stop'
   await clock.advance(STEP_MS)
   await pressed
   await ui.unmount()
 })
 
+for (const held of ['playing', 'paused'] as const) {
+  test(`Stop while ${held} ends the player, and the next Play reads the brief from its start`, async ($, on) => {
+    const world = { ...session(), audioMs: 10 * MINUTE }
+    const clock = seat(on, world)
+    await start($)
+    const ui = await mountBand($)
+    const first = ui.press({ key: 'play-pause' })
+    await clock.settle()
+    if (held === 'paused') {
+      await ui.press({ key: 'play-pause' })
+    }
+    world.events = []
+
+    const stopped = ui.press({ key: 'stop' })
+    await clock.advance(STEP_MS)
+    await Promise.all([first, stopped])
+
+    expect(world.events).toEqual(['control stop', 'player 1 ended'])
+    expect(await buttons(ui)).toEqual(IDLE)
+    const second = ui.press({ key: 'play-pause' })
+    await clock.settle()
+    expect(world.events).toEqual(['control stop', 'player 1 ended', 'say', 'rate 1', 'control play', 'player 2 started'])
+    expect(await buttons(ui)).toEqual(PLAYING)
+    world.control = 'stop'
+    await clock.advance(STEP_MS)
+    await second
+    await ui.unmount()
+  })
+}
+
+test('Stop does nothing while idle or while the service prepares the audio', async ($, on) => {
+  const world = { ...session(), sayMs: STEP_MS }
+  const clock = seat(on, world)
+  await start($)
+  const ui = await mountBand($)
+
+  await ui.press({ key: 'stop' })
+  const pressed = ui.press({ key: 'play-pause' })
+  await clock.settle()
+  await ui.press({ key: 'stop' })
+  await clock.advance(STEP_MS)
+
+  expect(world.events).toEqual(['say', 'rate 1', 'control play', 'player 1 started'])
+  await clock.advance(AUDIO_MS)
+  await pressed
+  await ui.unmount()
+})
+
+test('each press on the speed button goes one step on: 1x, 1.1x, 1.2x, 1.3x, then 1x again', async ($, on) => {
+  seat(on, session())
+  await start($)
+  const ui = await mountBand($)
+  const labels: string[] = []
+
+  for (let press = 0; press < 4; press += 1) {
+    await ui.press({ key: 'speed' })
+    labels.push((await ui.find({ key: 'speed' }))?.text ?? '')
+  }
+
+  expect(labels).toEqual(['1.1x', '1.2x', '1.3x', '1x'])
+  await ui.unmount()
+})
+
+test('a speed press keeps the speed for later sessions', async ($, on) => {
+  const world = session()
+  seat(on, world)
+  await start($)
+  const ui = await mountBand($)
+
+  await ui.press({ key: 'speed' })
+  await ui.press({ key: 'speed' })
+
+  expect(world.store).toEqual({ speed: 1.2 })
+  await ui.unmount()
+})
+
+test('the band starts at the speed an earlier session kept, and Play plays at it', async ($, on) => {
+  const world = { ...session(), store: { speed: 1.3 } }
+  const clock = seat(on, world)
+  await start($)
+  const ui = await mountBand($)
+
+  expect(await buttons(ui)).toEqual(['(⏹)', '▶ Play', '1.3x'])
+  const pressed = ui.press({ key: 'play-pause' })
+  await clock.settle()
+  expect(world.events).toEqual(['say', 'rate 1.3', 'control play', 'player 1 started'])
+  await clock.advance(AUDIO_MS)
+  await pressed
+  await ui.unmount()
+})
+
+test('a kept speed that is not one of the steps starts the band at 1x', async ($, on) => {
+  seat(on, { ...session(), store: { speed: 2 } })
+  await start($)
+
+  const ui = await mountBand($)
+
+  expect(await buttons(ui)).toEqual(IDLE)
+  await ui.unmount()
+})
+
+test('Play starts the player at the speed chosen before', async ($, on) => {
+  const world = session()
+  const clock = seat(on, world)
+  await start($)
+  const ui = await mountBand($)
+  await ui.press({ key: 'speed' })
+  await ui.press({ key: 'speed' })
+  world.events = []
+
+  const pressed = ui.press({ key: 'play-pause' })
+  await clock.settle()
+
+  expect(world.events).toEqual(['say', 'rate 1.2', 'control play', 'player 1 started'])
+  await clock.advance(AUDIO_MS)
+  await pressed
+  await ui.unmount()
+})
+
+for (const held of ['playing', 'paused'] as const) {
+  test(`a speed press while ${held} gives the running player the new rate at once`, async ($, on) => {
+    const world = { ...session(), audioMs: 10 * MINUTE }
+    const clock = seat(on, world)
+    await start($)
+    const ui = await mountBand($)
+    const pressed = ui.press({ key: 'play-pause' })
+    await clock.settle()
+    if (held === 'paused') {
+      await ui.press({ key: 'play-pause' })
+    }
+    world.events = []
+
+    await ui.press({ key: 'speed' })
+
+    expect(world.events).toEqual(['rate 1.1'])
+    expect(world.players).toHaveLength(1)
+    expect(world.players[0]?.isEnded).toBe(false)
+    world.control = 'stop'
+    await clock.advance(STEP_MS)
+    await pressed
+    await ui.unmount()
+  })
+}
+
 test('Play goes on from the pause while the brief is the same', async ($, on) => {
   const world = { ...session(), brief: { text: '> Done.\n', mtimeMs: 1 } }
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
   await clock.advance(STEP_MS)
-  await ui.press({ key: 'pause' })
+  await ui.press({ key: 'play-pause' })
 
-  await ui.press({ key: 'play' })
+  await ui.press({ key: 'play-pause' })
 
-  expect(world.events).toEqual(['say', 'control play', 'player 1 started', 'control pause', 'control play'])
-  expect(await ui.find({ type: 'Text', text: 'playing' })).toBeDefined()
+  expect(world.events).toEqual(['say', 'rate 1', 'control play', 'player 1 started', 'control pause', 'control play'])
+  expect(await buttons(ui)).toEqual(PLAYING)
   await clock.advance(STEP_MS)
   await pressed
   expect(world.players).toEqual([{ argv: PLAYER_ARGV, playedMs: AUDIO_MS, isEnded: true }])
@@ -554,21 +716,21 @@ test('Play reads a new brief from its start, once the old player has ended', asy
   const clock = seat(on, world)
   await start($)
   const ui = await mountBand($)
-  const first = ui.press({ key: 'play' })
+  const first = ui.press({ key: 'play-pause' })
   await clock.settle()
-  await ui.press({ key: 'pause' })
+  await ui.press({ key: 'play-pause' })
   world.brief = { text: '> Shipped.\n', mtimeMs: 2 }
   world.events = []
 
-  const second = ui.press({ key: 'play' })
+  const second = ui.press({ key: 'play-pause' })
   await clock.advance(STEP_MS)
 
-  expect(world.events).toEqual(['control stop', 'player 1 ended', 'say', 'control play', 'player 2 started'])
+  expect(world.events).toEqual(['control stop', 'player 1 ended', 'say', 'rate 1', 'control play', 'player 2 started'])
   expect(world.runs.at(-1)).toEqual({ argv: ['say', '-o', AUDIO], stdin: 'Shipped.' })
-  expect(await ui.find({ type: 'Text', text: 'playing' })).toBeDefined()
+  expect(await buttons(ui)).toEqual(PLAYING)
   await clock.advance(AUDIO_MS)
   await Promise.all([first, second])
-  expect(await ui.find({ type: 'Text', text: /playing|paused/ })).toBeUndefined()
+  expect(await buttons(ui)).toEqual(IDLE)
   await ui.unmount()
 })
 
@@ -578,12 +740,12 @@ test('each Play reads the replacements file of the plugin data folder again', as
   await start($)
   const ui = await mountBand($)
 
-  const first = ui.press({ key: 'play' })
+  const first = ui.press({ key: 'play-pause' })
   await clock.settle()
   await clock.advance(AUDIO_MS)
   await first
   world.replacements = '{ "WDYT?": "your thoughts?" }'
-  const second = ui.press({ key: 'play' })
+  const second = ui.press({ key: 'play-pause' })
   await clock.settle()
 
   expect(world.runs.map(run => run.stdin)).toEqual(['what do you think?', 'your thoughts?'])
@@ -598,7 +760,7 @@ test('a bad replacements file is told in a toast, and the brief plays without it
   await start($)
   const ui = await mountBand($)
 
-  const pressed = ui.press({ key: 'play' })
+  const pressed = ui.press({ key: 'play-pause' })
   await clock.settle()
 
   expect(world.toasts).toEqual([`${REPLACEMENTS} is not a JSON object of word to spoken text.`])
@@ -615,7 +777,7 @@ test('Play says that there is no brief when the file went away since the band sh
   const ui = await mountBand($)
   world.brief = undefined
 
-  await ui.press({ key: 'play' })
+  await ui.press({ key: 'play-pause' })
 
   expect(world.toasts).toEqual(['No brief yet.'])
   expect(world.runs).toEqual([])
@@ -629,11 +791,11 @@ test('Play says why say failed and starts no player', async ($, on) => {
   await start($)
   const ui = await mountBand($)
 
-  await ui.press({ key: 'play' })
+  await ui.press({ key: 'play-pause' })
 
   expect(world.toasts).toEqual(['The brief did not play: Voice not found'])
   expect(world.players).toEqual([])
-  expect(await ui.find({ type: 'Text', text: /playing|paused/ })).toBeUndefined()
+  expect(await buttons(ui)).toEqual(IDLE)
   await ui.unmount()
 })
 
@@ -650,7 +812,7 @@ test('a status an earlier load left is cleared at the start, as its player is go
   await start($)
   const ui = await mountBand($)
 
-  expect(await ui.find({ type: 'Text', text: /playing|paused/ })).toBeUndefined()
+  expect(await buttons(ui)).toEqual(IDLE)
   await ui.unmount()
 })
 
@@ -660,10 +822,10 @@ test('Play says why the player did not start and shows no status', async ($, on)
   await start($)
   const ui = await mountBand($)
 
-  await ui.press({ key: 'play' })
+  await ui.press({ key: 'play-pause' })
 
   expect(world.toasts).toEqual([expect.stringContaining('The brief did not play: ')])
-  expect(await ui.find({ type: 'Text', text: /playing|paused/ })).toBeUndefined()
+  expect(await buttons(ui)).toEqual(IDLE)
   await ui.unmount()
 })
 
@@ -674,9 +836,9 @@ test('Play says why the player failed and shows no status', async ($, on) => {
   await start($)
   const ui = await mountBand($)
 
-  await ui.press({ key: 'play' })
+  await ui.press({ key: 'play-pause' })
 
   expect(world.toasts).toEqual([`The brief did not play: ${failure}`])
-  expect(await ui.find({ type: 'Text', text: /playing|paused/ })).toBeUndefined()
+  expect(await buttons(ui)).toEqual(IDLE)
   await ui.unmount()
 })

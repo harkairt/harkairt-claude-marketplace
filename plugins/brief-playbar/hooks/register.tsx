@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { Status } from '../types'
+import type { Speed, Status } from '../types'
 import { ago } from './ago'
 import { briefOf } from './brief'
 import { parseReplacements } from './replacements'
@@ -10,15 +10,18 @@ import type { Replacements } from './speech'
 import { serviceNamed, synthesize } from './tts'
 import type { Service } from './tts'
 
-type Files = { folder: string; brief: string; control: string }
+type Files = { folder: string; brief: string; control: string; rate: string }
 type Playback = { mtimeMs: number; ended?: Promise<void> }
 type Deck = { service: Service; files?: Files; playback?: Playback; timer?: Timer }
 
 const REFRESH_MS = 30_000
+const SPEEDS: readonly Speed[] = [1, 1.1, 1.2, 1.3]
+const SPEED_KEY = 'speed'
 
 const status = atom({ plugin: 'brief-playbar', key: 'status' } as const, 'idle')
 const briefMtime = atom({ plugin: 'brief-playbar', key: 'mtimeMs' } as const, null)
 const clockNow = atom({ plugin: 'brief-playbar', key: 'now' } as const, 0)
+const speed = atom({ plugin: 'brief-playbar', key: 'speed' } as const, 1)
 
 async function refresh($: EngineInterface, deck: Deck, files: Files) {
   const stat = await $.fs.stat(files.brief).catch(() => undefined)
@@ -54,12 +57,12 @@ function filesOf(transcriptPath: string): Files | undefined {
 
   const folder = transcriptPath.slice(0, -'.jsonl'.length)
 
-  return { folder, brief: `${folder}/brief.md`, control: `${folder}/brief.control` }
+  return { folder, brief: `${folder}/brief.md`, control: `${folder}/brief.control`, rate: `${folder}/brief.rate` }
 }
 
 async function follow($: EngineInterface, deck: Deck, files: Files, audio: string, current: Playback) {
   // AVAudioPlayer behind a control file, as SIGSTOP on afplay does not hold the audio on macOS 26.
-  const argv = ['osascript', '-l', 'JavaScript', `${$.plugin.root}/bin/player.js`, audio, files.control]
+  const argv = ['osascript', '-l', 'JavaScript', `${$.plugin.root}/bin/player.js`, audio, files.control, files.rate]
   try {
     const player = $.process.spawn({ argv })
     let stderr = ''
@@ -118,6 +121,10 @@ function isPlayable(shown: Status): boolean {
   return shown === 'idle' || shown === 'paused'
 }
 
+function isHeld(shown: Status): boolean {
+  return shown === 'playing' || shown === 'paused'
+}
+
 async function play($: EngineInterface, deck: Deck, files: Files) {
   let before = 'idle' as Status
   await update($, status, shown => {
@@ -158,9 +165,44 @@ async function play($: EngineInterface, deck: Deck, files: Files) {
 
   const current: Playback = { mtimeMs }
   deck.playback = current
+  await $.fs.write(files.rate, String(await read($, speed)))
   await $.fs.write(files.control, 'play')
   await update($, status, () => 'playing')
   current.ended = follow($, deck, files, synthesis.audio, current)
+}
+
+async function stopPlayback($: EngineInterface, deck: Deck, files: Files) {
+  if (!isHeld(await read($, status))) {
+    return
+  }
+
+  await stop($, deck, files)
+  await update($, status, () => 'idle')
+}
+
+async function restoreSpeed($: EngineInterface) {
+  const kept = await $.store.get(SPEED_KEY).catch(() => undefined)
+  const restored = SPEEDS.find(step => step === kept) ?? 1
+  if (restored !== (await read($, speed))) {
+    await update($, speed, () => restored)
+  }
+}
+
+async function cycleSpeed($: EngineInterface, deck: Deck, files: Files) {
+  let chosen: Speed = 1
+  await update($, speed, shown => (chosen = SPEEDS[(SPEEDS.indexOf(shown) + 1) % SPEEDS.length] ?? 1))
+  if (deck.playback !== undefined) {
+    await $.fs.write(files.rate, String(chosen))
+  }
+  await $.store.set(SPEED_KEY, chosen)
+}
+
+async function toggle($: EngineInterface, deck: Deck, files: Files) {
+  if ((await read($, status)) === 'playing') {
+    await pause($, deck, files)
+  } else {
+    await play($, deck, files)
+  }
 }
 
 export const register: Register = (on, options) => {
@@ -172,6 +214,7 @@ export const register: Register = (on, options) => {
     if ((await read($, status)) !== 'idle') {
       await update($, status, () => 'idle')
     }
+    await restoreSpeed($)
     const files = deck.files
     if (files !== undefined) {
       await refresh($, deck, files)
@@ -216,15 +259,19 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    const [shown, now] = await Promise.all([read($, status), read($, clockNow)])
-    const { Box, Button, Progress, Text } = $.ui.resolve(e)
+    const [shown, now, rate] = await Promise.all([read($, status), read($, clockNow), read($, speed)])
+    const { Box, Button, Text } = $.ui.resolve(e)
 
     return (
       <Box flexDirection="row" gap={1}>
-        <Button key="play" label="▶ Play" dimColor={!isPlayable(shown)} onPress={() => void play($, deck, files)} />
-        <Button key="pause" label="⏸ Pause" dimColor={shown !== 'playing'} onPress={() => void pause($, deck, files)} />
-        {shown === 'preparing' && <Progress label="preparing…" />}
-        {(shown === 'playing' || shown === 'paused') && <Text dimColor>{shown}</Text>}
+        <Button key="stop" label="⏹" dimColor={!isHeld(shown)} onPress={() => void stopPlayback($, deck, files)} />
+        <Button
+          key="play-pause"
+          label={shown === 'playing' ? '⏸ Pause' : '▶ Play'}
+          dimColor={shown === 'preparing'}
+          onPress={() => void toggle($, deck, files)}
+        />
+        <Button key="speed" label={`${rate}x`} onPress={() => void cycleSpeed($, deck, files)} />
         <Text dimColor>edited {ago(mtimeMs, now)}</Text>
       </Box>
     )
