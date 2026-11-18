@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On, ProcessRunResult } from 'claude-code'
+import type { On, ProcessRunResult, TurnStepResult } from 'claude-code'
 
 const TRANSCRIPT = '/Users/me/.claude/projects/-Users-me-app/abc.jsonl'
 const BRIEF = '/Users/me/.claude/projects/-Users-me-app/abc/brief.md'
@@ -30,9 +30,11 @@ const PLAYER_ARGV = ['osascript', '-l', 'JavaScript', expect.stringMatching(/\/b
 
 type Brief = { text: string; mtimeMs: number }
 type Player = { argv: readonly string[]; playedMs: number; isEnded: boolean }
+type Response = Pick<TurnStepResult, 'answer' | 'toolUses' | 'stopReason'>
 type World = {
   transcriptPath: string
   brief?: Brief
+  response?: Response
   replacements?: string
   control?: string
   events: string[]
@@ -70,6 +72,11 @@ function seat(on: On, world: World) {
   on('session.info', () => ({ value: { transcriptPath: world.transcriptPath } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
+  on('turn.step', async function* ($, e) {
+    const response = world.response ?? { answer: '', toolUses: [], stopReason: 'end_turn' }
+
+    return { turnId: e.turnId, index: e.index, ...response, usage: null }
+  })
   on('ui.render', { component: 'AbovePrompt' }, () => ENGINE_BAND)
   on('ui.toast', ($, e) => {
     world.toasts.push(e.text)
@@ -151,6 +158,67 @@ function complete($: Engine, answer: string, turn: { agentId?: string; isAborted
 
   return $.turn.complete(turn.agentId === undefined ? done : { ...done, agentId: turn.agentId })
 }
+
+const STEP = { turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1 }
+
+async function respond($: Engine, world: World, response: Partial<Response>, agentId?: string) {
+  world.response = { answer: '', toolUses: [], stopReason: 'end_turn', ...response }
+  for await (const chunk of $.turn.step(agentId === undefined ? STEP : { ...STEP, agentId })) {
+    void chunk
+  }
+}
+
+test('the final step of a reply writes its Brief before the turn ends, and the band shows it at once', async ($, on) => {
+  const world: World = { ...session(), brief: undefined }
+  seat(on, world)
+  await start($)
+  const ui = await mountBand($)
+
+  await respond($, world, { answer: REPLY })
+
+  expect(world.brief?.text).toBe('> Shipped.')
+  expect(await ui.find({ type: 'Text', text: 'edited just now' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a step that calls a tool or stops early, a subagent step and a step without a Brief keep the old file', async ($, on) => {
+  const world = session()
+  seat(on, world)
+  await start($)
+
+  await respond($, world, { answer: REPLY, toolUses: [{ name: 'Bash', input: { command: 'ls' } }] })
+  await respond($, world, { answer: REPLY, stopReason: 'max_tokens' })
+  await respond($, world, { answer: REPLY }, 'a1')
+  await respond($, world, { answer: '# 🎯 Goal\nMerge the PR.' })
+
+  expect(world.events).toEqual([])
+  expect(world.brief?.text).toBe('> Done.\n')
+})
+
+test('a reply whose Brief the file holds already leaves the file and its edit time as they are', async ($, on) => {
+  const world = { ...session(), brief: { text: '> Shipped.', mtimeMs: NOW - 5 * MINUTE } }
+  seat(on, world)
+  await start($)
+  const ui = await mountBand($)
+
+  await respond($, world, { answer: REPLY })
+  await complete($, REPLY)
+
+  expect(world.events).toEqual([])
+  expect(await ui.find({ type: 'Text', text: 'edited 5 min ago' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the end of the turn writes no brief the final step wrote already', async ($, on) => {
+  const world: World = { ...session(), brief: undefined }
+  seat(on, world)
+  await start($)
+
+  await respond($, world, { answer: REPLY })
+  await complete($, REPLY)
+
+  expect(world.events).toEqual(['brief written'])
+})
 
 test('a reply writes its Brief to the brief file, and the band shows it at once', async ($, on) => {
   const world: World = { ...session(), brief: undefined }

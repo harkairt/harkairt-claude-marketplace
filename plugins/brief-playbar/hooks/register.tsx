@@ -38,6 +38,15 @@ async function refresh($: EngineInterface, deck: Deck, files: Files) {
   }
 }
 
+async function keep($: EngineInterface, deck: Deck, files: Files, answer: string) {
+  const brief = briefOf(answer)
+  // A write moves the mtime, which play() and the "edited" label read.
+  if (brief !== undefined && brief !== (await $.fs.read(files.brief).catch(() => undefined))) {
+    await $.fs.write(files.brief, brief)
+  }
+  await refresh($, deck, files)
+}
+
 function filesOf(transcriptPath: string): Files | undefined {
   if (!transcriptPath.endsWith('.jsonl')) {
     return undefined
@@ -173,14 +182,24 @@ export const register: Register = (on, options) => {
     return started
   })
 
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) {
+      return yield* next(e)
+    }
+
+    const result = yield* next(e)
+    const files = deck.files
+    if (files !== undefined && result.stopReason === 'end_turn' && result.toolUses.length === 0) {
+      await keep($, deck, files, result.answer)
+    }
+
+    return result
+  })
+
   on('turn.complete', async ($, e, next) => {
     const files = deck.files
     if (files !== undefined && e.agentId === undefined && !e.isAborted) {
-      const brief = briefOf(e.answer)
-      if (brief !== undefined) {
-        await $.fs.write(files.brief, brief)
-      }
-      await refresh($, deck, files)
+      await keep($, deck, files, e.answer)
     }
 
     return next(e)
