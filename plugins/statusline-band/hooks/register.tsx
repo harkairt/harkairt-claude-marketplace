@@ -164,6 +164,12 @@ async function refreshModel($: EngineInterface, effort: string | undefined) {
   }
 }
 
+async function markResponded($: EngineInterface) {
+  const now = await $.clock.now()
+  await update($, respondedAt, () => now)
+  await refreshUsage($)
+}
+
 async function startEffort($: EngineInterface): Promise<string | undefined> {
   const fromEnv = await $.env.get('CLAUDE_EFFORT')
   if (fromEnv !== undefined) {
@@ -243,9 +249,8 @@ export const register: Register = on => {
     await refreshModel($, typeof e.effort === 'string' ? e.effort : undefined)
     const result = yield* next(e)
     if (result.stopReason !== null) {
-      const now = await $.clock.now()
-      await update($, respondedAt, () => now)
-      await refreshUsage($)
+      // Not awaited: the turn ends only after this hook returns.
+      void markResponded($).catch(() => undefined)
     }
 
     return result

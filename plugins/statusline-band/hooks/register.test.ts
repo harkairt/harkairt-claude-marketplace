@@ -36,6 +36,7 @@ type World = {
   git: Record<string, string>
   plans: Plan[]
   usage: SessionUsage
+  usageRead?: Promise<void>
   model: string
   effort?: string
   settings: Settings
@@ -102,7 +103,11 @@ function seat(on: On, world: World) {
   on('settings.read', () => ({ value: world.settings }))
   on('session.cwd', () => ({ value: world.cwd }))
   on('session.model', () => ({ value: world.model }))
-  on('session.usage', () => ({ value: world.usage }))
+  on('session.usage', async () => {
+    await world.usageRead
+
+    return { value: world.usage }
+  })
   on('process.run', ($, e) => {
     const stdout = world.git[e.argv.join(' ')]
 
@@ -549,6 +554,53 @@ test('shows the prompt cache timer in dim yellow right after the window once the
 
   expect(await painted(ui, ' (60m)')).toEqual(['#927846', false])
   expect(await ui.find({ type: 'Text', text: /^at 51k\/200k \(60m\) in ~\/repos\/app\/src on / })).toBeDefined()
+  await ui.unmount()
+})
+
+test('hands the main-loop response back before the usage read after it ends', async ($, on) => {
+  const world = feature()
+  const clock = seat(on, world)
+  answerSteps(on)
+  await $.session.start({ cwd: world.cwd, surface: 'terminal', isInteractive: true })
+  const ui = await mountBand($)
+  let release: () => void = () => undefined
+  world.usageRead = new Promise(resolve => {
+    release = resolve
+  })
+  world.usage = { ...world.usage, context: { ...world.usage.context, window: 200_000 } }
+
+  let isAnswered = false
+  const step = drain($.turn.step(MAIN_STEP)).then(() => {
+    isAnswered = true
+  })
+  await clock.settle()
+
+  expect(isAnswered).toBe(true)
+  expect(await ui.find({ text: CACHE_TIMER })).toBeUndefined()
+
+  release()
+  await step
+  await clock.settle()
+
+  expect(await ui.find({ type: 'Text', text: /^at 51k\/200k \(60m\) in ~\/repos\/app\/src on / })).toBeDefined()
+  await ui.unmount()
+})
+
+test('goes on with the next step when the response time cannot be stored', async ($, on) => {
+  on('state.set', ($, e, next) => (e.key === 'respondedAt' ? { deny: 'the store is full' } : next(e)))
+  const world = feature()
+  const clock = seat(on, world)
+  answerSteps(on)
+  await $.session.start({ cwd: world.cwd, surface: 'terminal', isInteractive: true })
+  const ui = await mountBand($)
+
+  await drain($.turn.step(MAIN_STEP))
+  await clock.settle()
+  await drain($.turn.step({ ...MAIN_STEP, index: 1, effort: 'medium' }))
+  await clock.settle()
+
+  expect(await ui.find({ text: CACHE_TIMER })).toBeUndefined()
+  expect(await painted(ui, 'Opus 5.5²')).toEqual(['yellow', false])
   await ui.unmount()
 })
 
