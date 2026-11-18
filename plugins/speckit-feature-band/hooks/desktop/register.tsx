@@ -131,7 +131,8 @@ export const registerDesktop: Register = on => {
 
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     const result = await next(e)
-    if (await startPhase($, e.skill)) {
+    const hasRun = result.deny === undefined && result.isError !== true
+    if (hasRun && (await startPhase($, e.skill))) {
       await refresh($)
     }
 

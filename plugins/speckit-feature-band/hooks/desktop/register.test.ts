@@ -433,8 +433,28 @@ test('starts no phase for a skill that is not speckit, run as a tool or typed', 
   await clock.settle()
 
   expect(await shows(ui, '010-collapsible-sidebar')).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /specif|plann|task|implement/ })).toBeUndefined()
   await ui.unmount()
 })
+
+for (const [name, answer] of [
+  ['is denied', { deny: 'Skill speckit-plan is not allowed' }],
+  ['fails', { result: 'Unknown skill: speckit-plan', text: 'Unknown skill: speckit-plan', isError: true as const }],
+] as const) {
+  test(`starts no phase when a speckit Skill tool call ${name}`, async ($, on) => {
+    on('tool.call', { tool: 'Skill' }, () => answer)
+    const clock = project(on, { [FEATURE_JSON]: FEATURE })
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    const ui = await mountBand($)
+
+    expect(await $.tool.call({ tool: 'Skill', skill: 'speckit-plan' })).toEqual(answer)
+    await clock.settle()
+
+    expect(await shows(ui, '010-collapsible-sidebar')).toBe(true)
+    expect(await ui.find({ type: 'Text', text: /specif|plann|task|implement/ })).toBeUndefined()
+    await ui.unmount()
+  })
+}
 
 test('passes every Skill tool call and typed command through unchanged', async ($, on) => {
   project(on, { [FEATURE_JSON]: FEATURE })
