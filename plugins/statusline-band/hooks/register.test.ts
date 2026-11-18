@@ -17,8 +17,10 @@ const SURFACES = ['terminal', 'desktop'] as const
 const ENGINE_HINT = '? for shortcuts'
 const HINT_PROPS = { isDraft: false, isWorking: false, hint: ENGINE_HINT }
 const ENGINE_BAND = { type: 'engine' as const, ref: 0 }
+const ENGINE_DRAWN = { type: 'engine', ref: expect.any(Number) }
 const BAND_PROPS = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 10,
   bodyColumns: 80,
@@ -186,12 +188,13 @@ test('leaves the band to a survey while one holds it', async ($, on) => {
 
   const ui = await mountBand($, 'terminal', { ...BAND_PROPS, hasSurvey: true })
 
-  expect(await ui.drawn()).toEqual(ENGINE_BAND)
+  expect(await ui.drawn()).toEqual(ENGINE_DRAWN)
+  expect(await ui.keepsBeneath()).toBe(true)
   await ui.unmount()
 })
 
 test(
-  'keeps the band another plugin draws beneath, its own rows last',
+  'keeps the row another plugin draws in the band, its own rows last',
   {
     plugins: [
       {
@@ -211,8 +214,11 @@ test(
     const ui = await mountBand($)
 
     const drawn = await ui.drawn()
-    expect(await rowCount(ui)).toBe(3)
-    expect('children' in drawn && drawn.children?.[0]).toEqual({ type: 'Text', props: {}, children: ['other band'] })
+    const [other, own, ...more] = 'children' in drawn ? (drawn.children ?? []) : []
+    expect(more).toEqual([])
+    expect(other).toEqual({ type: 'Text', props: {}, children: ['other band'], part: { plugin: 'other-band' } })
+    expect(own).toMatchObject({ type: 'Box', part: { plugin: PLUGIN } })
+    expect(typeof own === 'object' && 'children' in own ? own.children?.length : 0).toBe(2)
     expect(await ui.find({ type: 'Text', text: exactly(LINE_1) })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: exactly(LINE_2) })).toBeDefined()
     await ui.unmount()
@@ -296,7 +302,8 @@ test('leaves the band to the engine on the desktop', async ($, on) => {
 
   const ui = await mountBand($, 'desktop')
 
-  expect(await ui.drawn()).toEqual(ENGINE_BAND)
+  expect(await ui.drawn()).toEqual(ENGINE_DRAWN)
+  expect(await ui.keepsBeneath()).toBe(true)
   await ui.unmount()
 })
 

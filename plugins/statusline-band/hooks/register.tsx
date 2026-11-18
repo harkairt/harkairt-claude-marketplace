@@ -19,6 +19,7 @@ import type { Hue } from './format'
 import { firstLine, secondLine } from './line'
 import type { Segment } from './line'
 
+const PLUGIN = 'statusline-band'
 const REFRESH_MS = 60_000
 const TRUNKS = ['main', 'master', 'develop']
 // Text takes a color name or hex: the script's 38;5;208 and 38;5;240 as their xterm hex.
@@ -284,5 +285,13 @@ export const register: Register = on => {
         ))}
       </Box>
     )
+  })
+
+  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
+    const rows = e.props.rows
+    const others = rows.filter(row => row.plugin !== PLUGIN)
+    const own = rows.filter(row => row.plugin === PLUGIN)
+
+    return next({ ...e, props: { ...e.props, rows: [...others, ...own] } })
   })
 }
