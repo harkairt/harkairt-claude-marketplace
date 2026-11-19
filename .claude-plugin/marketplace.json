@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.23",
+  "version": "1.0.24",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -29,11 +29,6 @@
       "name": "force-evaluate-skills",
       "source": "./plugins/force-evaluate-skills",
       "description": "A plugin that forces evaluation of skills."
-    },
-    {
-      "name": "propose-commit-message",
-      "source": "./plugins/propose-commit-message",
-      "description": "A plugin that proposes commit messages."
     },
     {
       "name": "block-bash-file-writes",
