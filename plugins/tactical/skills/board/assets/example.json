@@ -81,6 +81,16 @@
       "detail": "Some accounts have more than 20 000 notes.\nBrowsers can evict large IndexedDB stores without warning."
     },
     { "id": "web-queue", "type": "task", "lane": "web", "title": "Queue edits in IndexedDB", "status": "active", "note": "Tests for tab close" },
+    {
+      "id": "web-retention",
+      "type": "clarify",
+      "lane": "web",
+      "title": "Retention on shared devices",
+      "status": "todo",
+      "question": "How long may notes stay on a shared device?",
+      "owner": "Data protection officer",
+      "message": "Hi, we are adding offline notes to the web app. The notes then stay in the browser storage after the tab closes, so on a shared computer the next user could see them. How long may notes stay on a device after the last sign-in before we must delete them?"
+    },
     { "id": "web-evict", "type": "task", "lane": "web", "title": "Evict notes past the limit", "status": "todo" },
     { "id": "web-indicator", "type": "task", "lane": "web", "title": "Offline indicator in header", "status": "todo" },
     { "id": "web-sync", "type": "task", "lane": "web", "title": "Web sync client", "status": "blocked", "note": "Waits for the sync endpoint (PR 15)" },
@@ -162,6 +172,8 @@
     { "from": "web-idb", "to": "storage-limit" },
     { "from": "web-idb", "to": "web-queue" },
     { "from": "storage-limit", "to": "web-evict", "label": "limit" },
+    { "from": "web-idb", "to": "web-retention" },
+    { "from": "web-retention", "to": "web-evict", "label": "retention" },
     { "from": "web-queue", "to": "web-sync" },
     { "from": "api-endpoint", "to": "web-sync", "label": "sync API" },
     { "from": "web-sync", "to": "web-conflict" },

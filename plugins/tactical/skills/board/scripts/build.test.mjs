@@ -10,7 +10,7 @@ import { extractScript } from './build.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BUILD = join(HERE, 'build.mjs');
 const example = JSON.parse(readFileSync(join(HERE, '../assets/example.json'), 'utf8'));
-const EXAMPLE_OK = 'ok: 40 nodes, 61 edges, 3 lanes, 11 columns \u00b7 14/38 done \u00b7 3 active \u00b7 1 can start \u00b7 1 blocked \u00b7 2 open decisions';
+const EXAMPLE_OK = 'ok: 41 nodes, 63 edges, 3 lanes, 11 columns \u00b7 14/39 done \u00b7 3 active \u00b7 1 can start \u00b7 1 blocked \u00b7 2 open decisions \u00b7 1 open question';
 
 function run(...args) {
   const r = spawnSync(process.execPath, [BUILD, ...args], { encoding: 'utf8' });

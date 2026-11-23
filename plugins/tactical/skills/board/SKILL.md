@@ -32,6 +32,7 @@ A board is a claude.ai artifact with a database. Many sessions can read and upda
 Local files:
 
 - `${CLAUDE_PLUGIN_DATA}/boards.json`: the index, a list of `{ "slug", "title", "url", "jira": [], "repos": [] }`. The slug is the board name in kebab-case, for example `offline-notes`.
+- `${CLAUDE_PLUGIN_DATA}/message-style.md`: how the developer wants a message to another person to sound. See "Messages" in step 4.
 - `<dir>`: the working folder of a board, `tactical/<slug>/` in your scratchpad directory (without a scratchpad: in the system temp folder). It holds only a short-lived copy: the database is the source. Keep it out of `~/.claude`: `ArtifactData` refuses to save files there.
 
 `build` below means `node "${CLAUDE_PLUGIN_ROOT}/skills/board/scripts/build.mjs"`.
@@ -48,7 +49,7 @@ Skip this step for a new board.
 2. Run `ArtifactData` `list` with collection `inbox` and out_dir `<dir>`. Write down the version of each entry.
 3. If `<dir>/inbox/` has entries, run `build fold <dir>/board/main.json <dir>/inbox`. Keep its last line, `processed: …`.
 
-The folded entries are the developer's own decisions and status changes. Act on them: a decision can change the plan, so that cards come or go.
+The folded entries are the developer's own decisions, answers and status changes. Act on them: a decision or an answer can change the plan, so that cards come or go.
 
 ## 3. Collect the facts
 
@@ -61,6 +62,7 @@ Done when you can name:
 - each repo or workstream that changes.
 - each step of your work split, its repo, and its status.
 - each open decision, and the person who makes it.
+- each missing piece of information, and the person who knows it.
 - each output that one step needs from another.
 
 ## 4. Model the board
@@ -87,7 +89,8 @@ Each card has `id` (kebab-case, stable across updates), `type` and `title`. Opti
 |---|---|---|
 | `start` | Where the work started: the state before this work. | Gray. |
 | `task` | One step of your work split, in one lane. | Plain card. |
-| `decision` | A choice that a person must make before the work it shapes. Add `question`, `options`, `owner`, and `decision` when it is made. The developer can choose an option in the page. | Orange border. |
+| `decision` | A choice between known options that a person must make before the work it shapes. Add `question`, `options`, `owner`, and `decision` when it is made. The developer can choose an option in the page. | Orange border. |
+| `clarify` | Missing information that only somebody else can give: the responsible person, or an expert in the domain. Add `question`, `owner` (the person or role to ask), `message` (see "Messages"), and `answer` when it came. The developer can enter the answer in the page. | Teal border. |
 | `milestone` | A point where lanes come together: integration, release. | Round pill. |
 | `goal` | The end goal. Exactly one. Add `criteria`: the acceptance checks. | Violet, last column. |
 
@@ -116,7 +119,7 @@ Each card has `id` (kebab-case, stable across updates), `type` and `title`. Opti
 - Make the cards follow your own work split. A step is often smaller than a Jira card or a PR, so one Jira card can become many cards. Jira cards go only in the top-level `links`.
 - Add an edge only for a real need: `to` uses an output of `from`, for example code, an API, a schema, a decision or a release. Cards with no need between them stay parallel, also when you plan to do them one after another.
 - Connect every card: each card is on a path from the start to the goal.
-- Connect a decision with an edge to each card that needs its outcome.
+- Connect a decision or a clarify card with an edge to each card that needs its outcome.
 - If lanes must come together before the goal, join them in a `milestone`.
 - Add no shortcut edge: if A → B → C exists, leave out A → C.
 - On an update, keep the ids of the cards that stay. Change the statuses, add the new work, record each `decision`, and set `updated`.
@@ -142,6 +145,12 @@ Each note is one new document in the collection `notes/<card-id>/entries`, writt
 ```
 
 Get the session values with `echo "$CLAUDE_CODE_SESSION_ID $CLAUDE_CODE_HOST_SESSION_ID $PWD"`. Leave out `host` when it is empty.
+
+### Messages
+
+The `message` of a `clarify` card is the text that the developer sends to its `owner`. Write it ready to send: one clear question, the context that the reader needs, and nothing from this conversation that the reader did not see.
+
+Write it in the style from `${CLAUDE_PLUGIN_DATA}/message-style.md`. If the file does not exist, ask the developer once how such a message must sound (language, tone, greeting, length, or a skill to write it with, for example `/phrase`), and save the answer in that file with the Write tool. The developer can change the file at any time.
 
 Run `build check <dir>/board/main.json`. Done when it prints `ok: …`. If it prints errors, fix the JSON and run it again.
 

@@ -34,6 +34,9 @@
   --decision: #f08c00;
   --decision-fg: #a25500;
   --decision-bg: #fff4e2;
+  --clarify: #0c9a95;
+  --clarify-fg: #087f7b;
+  --clarify-bg: #e3f7f6;
   --milestone: #4b5a6f;
   --milestone-bg: #e6ebf2;
   --start-bg: #eceef2;
@@ -81,6 +84,9 @@
     --decision: #ffa94d;
     --decision-fg: #ffc078;
     --decision-bg: #33230f;
+    --clarify: #2ec4bd;
+    --clarify-fg: #63e6be;
+    --clarify-bg: #0f2e2d;
     --milestone: #9fb0c6;
     --milestone-bg: #222a36;
     --start-bg: #1e232b;
@@ -128,6 +134,9 @@
   --decision: #ffa94d;
   --decision-fg: #ffc078;
   --decision-bg: #33230f;
+  --clarify: #2ec4bd;
+  --clarify-fg: #63e6be;
+  --clarify-bg: #0f2e2d;
   --milestone: #9fb0c6;
   --milestone-bg: #222a36;
   --start-bg: #1e232b;
@@ -275,6 +284,7 @@ button { font: inherit; }
 }
 .ico { flex: none; }
 .ico-decision { color: var(--decision); }
+.ico-clarify { color: var(--clarify); }
 .ico-milestone { color: var(--milestone); }
 .ico-goal { color: var(--goal); }
 .pill {
@@ -285,6 +295,7 @@ button { font: inherit; }
 .p-active { background: var(--active-bg); color: var(--active-fg); }
 .p-blocked { background: var(--blocked); color: #fff; }
 .p-decision { background: var(--decision); color: #fff; }
+.p-clarify { background: var(--clarify); color: #fff; }
 .p-goal { background: var(--goal); color: #fff; }
 .c-title {
   flex: 1; min-height: 0; font-size: 14px; font-weight: 680; line-height: 1.25; overflow: hidden;
@@ -312,6 +323,11 @@ button { font: inherit; }
 .card.k-decision .c-type { color: var(--decision-fg); }
 .card.k-decision.open .c-note { color: var(--decision-fg); font-style: italic; }
 .card.k-decision.s-done .c-note { color: var(--fg); font-weight: 650; }
+.card.k-clarify { border: 2px solid var(--clarify); }
+.card.k-clarify.open:not(.s-blocked) { background: var(--clarify-bg); }
+.card.k-clarify .c-type { color: var(--clarify-fg); }
+.card.k-clarify.open .c-note { color: var(--clarify-fg); font-style: italic; }
+.card.k-clarify.s-done .c-note { color: var(--fg); font-weight: 650; }
 .card.k-goal {
   border: 6px double var(--goal); border-radius: 14px; background: var(--goal-bg); padding: 9px 14px;
   box-shadow: 0 10px 28px var(--goal-shadow);
@@ -350,6 +366,8 @@ button { font: inherit; }
 .canvas.far .card.s-active { background: var(--active-bg); --stripe: var(--active); border-width: 6px; box-shadow: 0 0 0 14px var(--active-glow); }
 .canvas.far .card.s-blocked { --stripe: var(--blocked); border-width: 6px; }
 .canvas.far .card.k-decision.open { --stripe: var(--decision); border-width: 5px; }
+.canvas.far .card.k-clarify { --stripe: var(--clarify); }
+.canvas.far .card.k-clarify.open { border-width: 5px; }
 .canvas.far .card.k-goal { --stripe: var(--goal); }
 .canvas.far .now-tag, .canvas.far .pending-tag { font-size: min(calc(9.5px / var(--zoom, 1)), 30px); top: -0.95em; padding: 0.08em 0.6em; }
 .canvas.far .pending-tag { border-width: 3px; }
@@ -407,6 +425,13 @@ button { font: inherit; }
 }
 .h-btn:hover { border-color: var(--select); }
 .h-cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.c-ask { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.c-ask b { color: var(--fg); }
+.c-msg {
+  margin: 0; padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--clarify); background: var(--surface-2);
+  font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.c-answer { margin: 0; font-size: 13.5px; font-weight: 650; white-space: pre-wrap; overflow-wrap: anywhere; }
 .r-intro { margin: 6px 0 12px; }
 .r-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .r-item {
@@ -502,6 +527,7 @@ fieldset:disabled .f-opt, fieldset:disabled .f-seg label { cursor: default; opac
 .lg-lines { display: grid; grid-template-columns: repeat(2, auto); gap: 3px 12px; }
 .lg-card.k-start { background: var(--start-bg); border-style: dashed; border-color: var(--muted); }
 .lg-card.k-decision { border: 2px solid var(--decision); background: var(--decision-bg); }
+.lg-card.k-clarify { border: 2px solid var(--clarify); background: var(--clarify-bg); }
 .lg-card.k-milestone { border: 2px solid var(--milestone); background: var(--milestone-bg); border-radius: 999px; }
 .lg-card.k-goal { border: 4px double var(--goal); background: var(--goal-bg); }
 .lg-card.lg-ready { border-left: 3px solid var(--done); }
@@ -543,10 +569,10 @@ null
 (function (g) {
   'use strict';
 
-  var NODE_TYPES = ['start', 'task', 'decision', 'milestone', 'goal'];
+  var NODE_TYPES = ['start', 'task', 'decision', 'clarify', 'milestone', 'goal'];
   var STATUSES = ['todo', 'active', 'done', 'blocked'];
-  var NEEDS_LANE = ['task', 'decision'];
-  var WORK_TYPES = ['task', 'decision', 'milestone'];
+  var NEEDS_LANE = ['task', 'decision', 'clarify'];
+  var WORK_TYPES = ['task', 'decision', 'clarify', 'milestone'];
 
   function isObj(x) {
     return x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -608,6 +634,9 @@ null
       }
       if (n.type === 'decision' && n.status === 'done' && !hasText(n.decision)) {
         errors.push(at + 'status is done, so "decision" must name the chosen option');
+      }
+      if (n.type === 'clarify' && n.status === 'done' && !hasText(n.answer)) {
+        errors.push(at + 'status is done, so "answer" must hold the reply');
       }
       if (n.status === 'blocked' && !hasText(n.note)) {
         errors.push(at + 'status is blocked, so add a "note" that says why');
@@ -930,13 +959,14 @@ null
   }
 
   function summarize(board) {
-    var s = { total: 0, done: 0, active: 0, blocked: 0, todo: 0, openDecisions: 0, ready: readyIds(board).length };
+    var s = { total: 0, done: 0, active: 0, blocked: 0, todo: 0, openDecisions: 0, openQuestions: 0, ready: readyIds(board).length };
     graph(isObj(board) ? board : {}).nodes.forEach(function (n) {
       if (WORK_TYPES.indexOf(n.type) < 0) return;
       var status = statusOf(n);
       s.total++;
       s[status]++;
       if (n.type === 'decision' && status !== 'done') s.openDecisions++;
+      if (n.type === 'clarify' && status !== 'done') s.openQuestions++;
     });
     return s;
   }
@@ -951,6 +981,7 @@ null
     if (s.ready) parts.push(s.ready + ' can start');
     if (s.blocked) parts.push(s.blocked + ' blocked');
     if (s.openDecisions) parts.push(plural(s.openDecisions, 'open decision'));
+    if (s.openQuestions) parts.push(plural(s.openQuestions, 'open question'));
     return parts.join(' \u{b7} ');
   }
 
@@ -958,9 +989,10 @@ null
     if (!isObj(entry)) return 'not an object';
     var node = graph(isObj(board) ? board : {}).byId.get(entry.node);
     if (!node) return 'unknown node ' + entry.node;
-    if (entry.kind !== 'decision' && entry.kind !== 'status') return 'unknown kind ' + entry.kind;
+    if (['decision', 'answer', 'status'].indexOf(entry.kind) < 0) return 'unknown kind ' + entry.kind;
     if (!hasText(entry.value)) return 'no value';
     if (entry.kind === 'decision' && node.type !== 'decision') return entry.node + ' is not a decision';
+    if (entry.kind === 'answer' && node.type !== 'clarify') return entry.node + ' is not a clarify card';
     if (entry.kind === 'status' && STATUSES.indexOf(entry.value) < 0) return 'unknown status ' + entry.value;
     return null;
   }
@@ -980,6 +1012,9 @@ null
       var node = byId.get(entry.node);
       if (entry.kind === 'decision') {
         node.decision = entry.value;
+        node.status = 'done';
+      } else if (entry.kind === 'answer') {
+        node.answer = entry.value;
         node.status = 'done';
       } else {
         node.status = entry.value;
@@ -1018,8 +1053,8 @@ window.BoardApp = function () {
   var useCallback = React.useCallback;
   var useRef = React.useRef;
 
-  var KINDS = ['start', 'task', 'decision', 'milestone', 'goal'];
-  var KIND_LABEL = { start: 'Start \u{b7} where we started', task: 'Task', decision: 'Decision', milestone: 'Milestone', goal: 'Goal' };
+  var KINDS = ['start', 'task', 'decision', 'clarify', 'milestone', 'goal'];
+  var KIND_LABEL = { start: 'Start \u{b7} where we started', task: 'Task', decision: 'Decision', clarify: 'Clarify', milestone: 'Milestone', goal: 'Goal' };
   var STATUSES = ['todo', 'active', 'done', 'blocked'];
   var STATUS_LABEL = { todo: 'To do', active: 'In progress', done: 'Done', blocked: 'Blocked' };
   var MINIMAP_MIN_WIDTH = 900;
@@ -1063,6 +1098,11 @@ window.BoardApp = function () {
       ['path', { d: 'M8 1.5 14.5 8 8 14.5 1.5 8z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinejoin: 'round' }],
       ['circle', { cx: 8, cy: 8, r: 1.7, fill: 'currentColor' }],
     ],
+    clarify: [
+      ['path', { d: 'M3 2.2h10a1.6 1.6 0 0 1 1.6 1.6v6.1a1.6 1.6 0 0 1-1.6 1.6H8.2l-3.1 2.6v-2.6H3a1.6 1.6 0 0 1-1.6-1.6V3.8A1.6 1.6 0 0 1 3 2.2z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' }],
+      ['path', { d: 'M6.4 5.5a1.65 1.65 0 1 1 2.35 1.5c-.5.24-.75.6-.75 1.1v.25', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }],
+      ['circle', { cx: 8, cy: 10, r: 0.8, fill: 'currentColor' }],
+    ],
     milestone: [
       ['circle', { cx: 8, cy: 8, r: 6.25, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5 }],
       ['circle', { cx: 8, cy: 8, r: 3.4, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5 }],
@@ -1082,10 +1122,10 @@ window.BoardApp = function () {
 
   function pillFor(item) {
     var s = item.status;
-    if (item.kind === 'decision') {
-      if (s === 'done') return { text: 'decided', cls: 'p-done' };
+    if (item.kind === 'decision' || item.kind === 'clarify') {
+      if (s === 'done') return null;
       if (s === 'blocked') return { text: 'blocked', cls: 'p-blocked' };
-      return { text: 'needs decision', cls: 'p-decision' };
+      return item.kind === 'decision' ? { text: 'needs decision', cls: 'p-decision' } : { text: 'needs input', cls: 'p-clarify' };
     }
     if (item.kind === 'goal') {
       if (s === 'done') return { text: '\u{2713} reached', cls: 'p-done' };
@@ -1102,6 +1142,10 @@ window.BoardApp = function () {
     var n = item.raw;
     if (item.kind === 'decision') {
       if (item.status === 'done' && text(n.decision)) return '\u{2192} ' + text(n.decision);
+      return text(n.question) || text(n.note);
+    }
+    if (item.kind === 'clarify') {
+      if (item.status === 'done' && text(n.answer)) return '\u{2192} ' + text(n.answer);
       return text(n.question) || text(n.note);
     }
     if (item.kind === 'goal' && !text(n.note) && arr(n.criteria).length) return '\u{25cb} ' + text(n.criteria[0]);
@@ -1236,6 +1280,7 @@ window.BoardApp = function () {
     var item = node.data;
     if (item.kind === 'goal') return 'var(--goal)';
     if (item.kind === 'decision' && item.status !== 'done') return 'var(--decision)';
+    if (item.kind === 'clarify' && item.status !== 'done') return 'var(--clarify)';
     return { done: 'var(--done)', active: 'var(--active)', blocked: 'var(--blocked)' }[item.status] || 'var(--mm-todo)';
   }
 
@@ -1323,7 +1368,7 @@ window.BoardApp = function () {
     var item = props.data;
     var n = item.raw;
     var pill = pillFor(item);
-    var open = item.kind === 'decision' && item.status !== 'done';
+    var open = (item.kind === 'decision' || item.kind === 'clarify') && item.status !== 'done';
     var cls = 'card k-' + item.kind + ' s-' + item.status + (open ? ' open' : '') + (item.ready ? ' r-ready' : '');
     var title = text(n.title) || item.id;
     var typeLabel = item.kind === 'task' ? null
@@ -1462,8 +1507,8 @@ window.BoardApp = function () {
 
   function StatusForm(props) {
     var item = props.item;
-    var openDecision = item.kind === 'decision' && item.status !== 'done';
-    var statuses = openDecision ? ['todo', 'active', 'blocked'] : STATUSES;
+    var awaitsInput = (item.kind === 'decision' || item.kind === 'clarify') && item.status !== 'done';
+    var statuses = awaitsInput ? ['todo', 'active', 'blocked'] : STATUSES;
     var draft = useState(null);
     var note = useState('');
     var sender = useSender(props.send);
@@ -1555,12 +1600,36 @@ window.BoardApp = function () {
         manual();
       }
     };
+    var label = props.label || 'Copy resume command';
     return h('div', { className: 'h-copy' },
-      h('button', { type: 'button', className: 'h-btn', onClick: copy, title: props.command }, state[0] === 'copied' ? 'Copied' : 'Copy resume command'),
-      state[0] === 'manual' ? h('input', {
-        ref: inputRef, className: 'f-input h-cmd', readOnly: true, value: props.command, 'aria-label': 'Resume command',
+      h('button', { type: 'button', className: 'h-btn', onClick: copy, title: props.area ? label : props.command }, state[0] === 'copied' ? 'Copied' : label),
+      state[0] === 'manual' ? h(props.area ? 'textarea' : 'input', {
+        ref: inputRef, className: 'f-input' + (props.area ? '' : ' h-cmd'), readOnly: true, value: props.command,
+        rows: props.area ? 4 : undefined, 'aria-label': props.area ? 'Message' : 'Resume command',
         onFocus: function (e) { e.target.select(); },
       }) : null);
+  }
+
+  function AnswerForm(props) {
+    var item = props.item;
+    var answer = useState('');
+    var sender = useSender(props.send);
+    var locked = !props.send || sender.phase === 'sending';
+    var value = answer[0].trim();
+    return h('form', {
+      className: 'f-form',
+      onSubmit: function (e) {
+        e.preventDefault();
+        if (value) sender.run(entryFor(item, 'answer', value, ''));
+      },
+    },
+      h('fieldset', { disabled: locked },
+        h('label', { className: 'f-label', htmlFor: 'an-' + item.id }, 'Answer'),
+        h('textarea', {
+          id: 'an-' + item.id, className: 'f-input', rows: 3, value: answer[0], placeholder: 'The reply, in a few words',
+          onChange: function (e) { sender.touch(); answer[1](e.target.value); },
+        })),
+      h(FormFoot, { sender: sender, label: 'Submit answer', canSend: !locked && value !== '' }));
   }
 
   function History(props) {
@@ -1646,13 +1715,22 @@ window.BoardApp = function () {
           })) : null,
         !openDecision && chosen && options.indexOf(chosen) < 0 ? h('p', { className: 'd-text' }, '\u{2192} ' + chosen) : null,
         openDecision && text(n.owner) ? h('div', { className: 'd-empty' }, 'Decides: ' + text(n.owner)) : null) : null,
+      item.kind === 'clarify' ? h(Section, { title: item.status === 'done' ? 'Answered' : 'Needs input' },
+        text(n.question) ? h('p', { className: 'd-question' }, text(n.question)) : null,
+        text(n.owner) ? h('p', { className: 'c-ask' }, 'Ask: ', h('b', null, text(n.owner))) : null,
+        text(n.message) ? h('p', { className: 'c-msg' }, text(n.message)) : null,
+        text(n.message) ? h(CopyButton, { command: text(n.message), label: 'Copy message', area: true }) : null) : null,
+      item.kind === 'clarify' ? h(Section, { title: 'Answer' },
+        item.status === 'done'
+          ? h('p', { className: 'c-answer' }, '\u{2192} ' + (text(n.answer) || 'No answer text'))
+          : h(AnswerForm, { key: item.id, item: item, send: props.send })) : null,
       item.kind !== 'start' ? h(Section, { title: 'Status' }, h(StatusForm, { key: item.id, item: item, send: props.send })) : null,
       item.kind === 'goal' && criteria.length ? h(Section, { title: 'Done when \u{b7} ' + criteriaText(criteria.length) },
         h('ul', { className: 'd-list' }, criteria.map(function (c, i) {
           return h('li', { key: i }, h('span', { className: 'mark' }, item.status === 'done' ? '\u{2713}' : '\u{25cb}'), c);
         }))) : null,
       text(n.detail) ? h(Section, { title: 'Detail' }, h('p', { className: 'd-text' }, text(n.detail))) : null,
-      text(n.owner) ? h(Section, { title: 'Owner' }, h('div', { className: 'd-text' }, text(n.owner))) : null,
+      text(n.owner) && item.kind !== 'clarify' ? h(Section, { title: 'Owner' }, h('div', { className: 'd-text' }, text(n.owner))) : null,
       arr(n.links).length ? h(Section, { title: 'Links' }, h(LinkList, { links: n.links, className: 'd-links' })) : null,
       h(History, { key: item.id, db: props.db, cardId: item.id }),
       item.kind !== 'start' ? h(Section, { title: 'Needs' },
@@ -1689,6 +1767,7 @@ window.BoardApp = function () {
           h('span', { className: 'pill p-todo lg-done' }, 'done: faded'),
           h('span', { className: 'pill p-blocked' }, 'blocked'),
           h('span', { className: 'pill p-decision' }, 'needs decision'),
+          h('span', { className: 'pill p-clarify' }, 'needs input'),
           h('span', { className: 'pill lg-pending', title: PENDING_TITLE }, 'pending')),
         h('div', { className: 'lg-sec' }, 'Lines'),
         h('div', { className: 'lg-lines' },
