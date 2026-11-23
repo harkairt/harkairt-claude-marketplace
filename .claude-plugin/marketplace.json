@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.26",
+  "version": "1.0.27",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -64,6 +64,11 @@
       "name": "brief-playbar",
       "source": "./plugins/brief-playbar",
       "description": "A mod that keeps the Brief section of Claude's last reply (a heading such as # 🧭 Brief) in the session's brief.md, and shows a playbar above the prompt in the desktop app while that file exists. ⏹ Stop ends the playback, and the next Play starts from the beginning. One Play/Pause button reads the brief aloud with a text-to-speech service (macOS say for now) and holds it. The speed button goes from 1x to 1.1x, 1.2x and 1.3x, and keeps the speed across sessions. A label says when the brief was edited. Replacements before speech: <plugin data folder>/replacements.json, such as { \"wdyt?\": \"what do you think?\" }."
+    },
+    {
+      "name": "tactical",
+      "source": "./plugins/tactical",
+      "description": "A plugin that draws a tactical board for a piece of work: an interactive React Flow page on claude.ai, from the start state, through Claude's task split, decisions and parallel work, to the end goal. Sessions share a board through its artifact database, and the developer can set statuses and make decisions in the page. Skills: /board."
     }
   ]
 }
