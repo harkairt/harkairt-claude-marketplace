@@ -1,6 +1,6 @@
 ---
 name: demo-recording
-description: Turn a mobile-app scenario into a short captioned demo video, with evidence that the demonstrated feature really works. Use to record a demo of an iOS simulator app, to trim or caption a screen recording, or to prove an effect that the screen does not show (analytics events, backend writes, emails, logs) with an annotated chart or screenshot.
+description: Turn a mobile-app scenario into a short captioned demo video, portrait or landscape with an explanation panel and arrows, with evidence that the demonstrated feature really works. Use to record a demo of an iOS simulator app, to trim or caption a screen recording, or to prove an effect that the screen does not show (analytics events, backend writes, emails, logs) with an annotated chart or screenshot.
 ---
 
 Make a **demo**: a short captioned video of one scenario, plus the **evidence** the feature needs. The video and the evidence must tell the same story, time for time.
@@ -31,7 +31,7 @@ An app can keep the last value in a field (a login screen kept the previous emai
 
 ## 2. Find the cuts
 
-The simctl video has a **variable frame rate**: it writes a frame only when the screen changes. Always work from the original file. A plain `-vf scale` down-convert keeps only some frames (1426 → 153 in one test) and the result is choppy. The script normalizes with `fps=60` in the filter graph.
+The simctl video has a **variable frame rate**: it writes a frame only when the screen changes. Always work from the original file. A plain `-vf scale` down-convert keeps only some frames (1426 → 153 in one test) and the result is choppy. The scripts normalize with `fps=60` before the `trim`. If `trim` comes first, a segment that starts in a still period has one frame, and `fps` stretches it to the next frame (a 3 s segment became 15 s in one test).
 
 1. List the still periods: `ffmpeg -i <file> -vf freezedetect=n=0.003:d=1.5 -f null - 2>&1 | grep freeze`.
 2. List the frame times: `ffprobe -v error -select_streams v -show_entries frame=pts_time -of csv=p=0 <file>`.
@@ -42,6 +42,15 @@ The simctl video has a **variable frame rate**: it writes a frame only when the 
 
 ## 3. Trim and caption
 
+Pick the layout:
+
+- **Portrait** (default): captions in a bar under the video. Good for a phone screen or a chat.
+- **Landscape**: 16:9, the phone video on the left, and an explanation panel on the right with arrows to the new parts of the screen. Good for a team demo, a slide or a big screen. Use it when the user asks for horizontal, landscape, side text or arrows.
+
+In both layouts, if a screen shows for too short a time to read (for example a sheet for 1 s), set `hold` in seconds. The script then freezes the last frame of that segment (`tpad=stop_mode=clone`).
+
+### Portrait
+
 Write a segment file, one segment per line, `start|end|title|subtitle[|hold]`:
 
 ```text
@@ -49,13 +58,33 @@ Write a segment file, one segment per line, `start|end|title|subtitle[|hold]`:
 61|65.6|2 · Denying consent|Consent Manager → Deny|2
 ```
 
-Caption each step: a short title and one subtitle line that names the action or the result. If a screen shows for too short a time to read (for example a sheet for 1 s), set `hold` in seconds. The script then freezes the last frame of that segment (`tpad=stop_mode=clone`). Then run:
+Caption each step: a short title and one subtitle line that names the action or the result. Then run:
 
 ```bash
 scripts/trim-and-caption.sh <original.mp4> <segments.txt> ~/Movies/<demo>/<name>
 ```
 
 It writes `<name>-trimmed.mp4` and `<name>-captioned.mp4`. The captions go in a bar under the video, so they never cover the screen. Homebrew `ffmpeg` often has no `drawtext` (no freetype), so the script renders each caption as a PNG with ImageMagick and overlays it. `--help` shows the size, color and font settings.
+
+### Landscape
+
+Write a segment file, one segment per line, `start|end|title|subtitle|hold|description|arrows|source`. The subtitle holds the ticket IDs or a short tag. The description is one or two sentences on what is new:
+
+```text
+0|3|Health glimpse|MHA-181|1.5|The header shows the score and the latest scan values.|0.21:Health Score;0.29:Scan values
+8.3|13.2|Open an article|MHA-242|1.5|The article shows in under a second.|0.42:Portal article|article-raw.mp4
+```
+
+1. Give each step 1 or 2 arrows, one for each new part of the screen. An arrow is `fraction:label`. The fraction is the height of the target in the phone video: 0 is the top and 1 is the bottom. Read the fraction from the frame that shows longest, usually the last frame of the segment, because `hold` freezes it. The arrow tip stops at the right edge of the video, so an arrow never covers the screen.
+2. Keep each label to 2 or 3 words. If a label runs into the text column, the script stops and names it.
+3. If one step comes from a second recording, put that file in `source`.
+4. Run:
+   ```bash
+   FOOTER="<demo name>" scripts/landscape.sh <original.mp4> <segments.txt> ~/Movies/<demo>/<name>-landscape.mp4
+   ```
+5. Sample one frame of each step from the output and look at it. Make sure that each arrow points at its target.
+
+The panel (text and arrows) is a transparent layer. At each change of step it fades out and the next one fades in (`fade=…:alpha=1`, `FADE=0.35` s). The phone video cuts. `--help` shows the layout, color and font settings.
 
 Write video scripts in bash, not zsh. zsh does not word-split `$var` in loops.
 
@@ -111,4 +140,4 @@ Label placement:
 
 ## 6. Deliver
 
-Give the user the paths of the captioned video, the trimmed video and the evidence. Say in one line what the evidence proves, and what it does not.
+Give the user the paths of the videos (captioned and trimmed, or landscape) and the evidence. Say in one line what the evidence proves, and what it does not.
