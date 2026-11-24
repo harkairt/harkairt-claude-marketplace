@@ -2,55 +2,47 @@
 set -u
 
 ROOT="${JIRA_WATCH_HOME:?set JIRA_WATCH_HOME to the plugin data directory}"
-PROJECT="${1:?usage: jira-watch.sh <project> [ack <KEY> | pending]}"
+USAGE="usage: jira-watch.sh <project> [ack <KEY> | pending | tracked]"
+PROJECT="${1:?$USAGE}"
 PROJ_DIR="$ROOT/projects/$PROJECT"
 CARDS_FILE="$PROJ_DIR/cards.txt"
 STATE_DIR="$PROJ_DIR/state"
 SNAP="$STATE_DIR/cards.snapshot"
+QSNAP="$STATE_DIR/queries.snapshot"
 PENDING_DIR="$STATE_DIR/pending"
 SUB_DIR="$STATE_DIR/subtasks"
+Q_DIR="$STATE_DIR/queries"
 
-mkdir -p "$STATE_DIR" "$PENDING_DIR" "$SUB_DIR"
-
-case "${2:-}" in
-  ack)
-    rm -f "$PENDING_DIR/${3:?usage: ack <KEY>}"
-    exit 0
-    ;;
-  pending)
-    for f in "$PENDING_DIR"/*; do
-      [ -f "$f" ] && echo "$(basename "$f") $(cut -d' ' -f1 "$f")"
-    done
-    exit 0
-    ;;
-esac
-
-[ -f "$CARDS_FILE" ] || { echo "WATCHER ERROR: missing $CARDS_FILE"; exit 1; }
-
-[ -f "$ROOT/credentials.env" ] && . "$ROOT/credentials.env"
-[ -f "$PROJ_DIR/project.env" ] && . "$PROJ_DIR/project.env"
-
-: "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"
-: "${JIRA_API_TOKEN:?set JIRA_API_TOKEN in credentials.env}"
-: "${JIRA_BASE:?set JIRA_BASE in credentials.env or project.env}"
-
-INTERVAL="${INTERVAL:-300}"
-INCLUDE_MINE="${INCLUDE_MINE:-1}"
-WATCH_FIELDS="${WATCH_FIELDS:-description summary status assignee priority}"
-RETRY_AFTER="${RETRY_AFTER:-600}"
+mkdir -p "$STATE_DIR" "$PENDING_DIR" "$SUB_DIR" "$Q_DIR"
 
 api() {
   curl -sS --fail --max-time 30 -u "$JIRA_EMAIL:$JIRA_API_TOKEN" -H "Accept: application/json" "$JIRA_BASE$1" 2>/dev/null
 }
 
 search() {
-  curl -sS --fail --max-time 30 -G -u "$JIRA_EMAIL:$JIRA_API_TOKEN" -H "Accept: application/json" \
+  resp="$(curl -sS --max-time 30 -G -u "$JIRA_EMAIL:$JIRA_API_TOKEN" -H "Accept: application/json" \
     --data-urlencode "jql=$1" --data-urlencode "fields=$2" --data-urlencode "maxResults=100" \
-    "$JIRA_BASE/rest/api/3/search/jql" 2>/dev/null
+    ${3:+--data-urlencode "nextPageToken=$3"} -w '\n%{http_code}' \
+    "$JIRA_BASE/rest/api/3/search/jql" 2>/dev/null)" || return 1
+  code="${resp##*$'\n'}"
+  body="${resp%$'\n'*}"
+  case "$code" in
+    2??) printf '%s\n' "$body" ;;
+    400) printf '%s\n' "$body"; return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
+trimmed_lines() {
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$CARDS_FILE" | grep -vE '^(#|$)'
 }
 
 tokens() {
-  grep -vE '^[[:space:]]*(#|$)' "$CARDS_FILE" | awk '{print $1}' | sort -u
+  trimmed_lines | awk '$1 ~ /^[A-Z][A-Z0-9_]*-[0-9]+(\(\*\))?$/ {print $1}' | sort -u
+}
+
+query_lines() {
+  trimmed_lines | awk '$1 !~ /^[A-Z][A-Z0-9_]*-[0-9]+(\(\*\))?$/' | sort -u
 }
 
 strip_flag() {
@@ -84,7 +76,8 @@ drop_subtasks() {
 
 cards_changed() {
   tokens > "$SNAP.new"
-  ! cmp -s "$SNAP" "$SNAP.new"
+  query_lines > "$QSNAP.new"
+  ! cmp -s "$SNAP" "$SNAP.new" || ! cmp -s "$QSNAP" "$QSNAP.new"
 }
 
 cards_events() {
@@ -96,6 +89,7 @@ cards_events() {
   removed="$(setdiff "$old_keys" "$new_keys")"
   unflagged="$(setdiff "$old_flags" "$new_flags")"
   mv "$SNAP.new" "$SNAP"
+  mv "$QSNAP.new" "$QSNAP"
   [ -n "$added" ] && echo "CARDS ADDED: ${added% }"
   if [ -n "$removed" ]; then
     echo "CARDS REMOVED: $(echo "$removed" | tr '\n' ' ' | sed 's/ $//')"
@@ -151,13 +145,118 @@ pending_events() {
   return 0
 }
 
-watch_keys() {
+tracked_keys() {
   {
-    strip_flag < "$SNAP"
+    [ -f "$SNAP" ] && strip_flag < "$SNAP"
     for f in "$SUB_DIR"/*.known; do
       [ -f "$f" ] && awk '$2 == "open" {print $1}' "$f"
     done
-  } | sort -u
+    for f in "$Q_DIR"/*.known; do
+      [ -f "$f" ] && cat "$f"
+    done
+  } | grep -v '^$' | sort -u
+}
+
+watch_keys() {
+  tracked_keys
+}
+
+qid() {
+  printf '%s' "$1" | shasum | cut -c1-12
+}
+
+once() {
+  [ -f "$1" ] && [ "$(cat "$1")" = "$2" ] && return 0
+  printf '%s\n' "$2" > "$1"
+  echo "$2"
+}
+
+unmatched() {
+  line="$1"
+  gone="$(setdiff "$2" "$(tracked_keys)" | tr '\n' ' ')"
+  [ -n "$gone" ] && echo "CARDS UNMATCHED: $line: ${gone% }"
+  return 0
+}
+
+query_search() {
+  found=""
+  token=""
+  while true; do
+    page="$(search "$1" "summary" "$token")"
+    rc=$?
+    [ "$rc" = 2 ] && { printf '%s\n' "$page"; return 2; }
+    [ "$rc" != 0 ] && return 1
+    found+="$(echo "$page" | jq -r '.issues[].key')"$'\n'
+    [ "$(printf '%s' "$found" | grep -c .)" -gt "$MAX_MATCHES" ] && break
+    [ "$(echo "$page" | jq -r '.isLast // false')" = true ] && break
+    token="$(echo "$page" | jq -r '.nextPageToken // empty')"
+    [ -z "$token" ] && break
+  done
+  printf '%s' "$found" | grep -v '^$' | sort -u
+}
+
+query_jql() {
+  line="$1"
+  base="$2"
+  if [[ "$line" != *[[:space:]]* && "$line" == *@* ]]; then
+    acct="$(cat "$base.account" 2>/dev/null)"
+    if [ -z "$acct" ]; then
+      users="$(api "/rest/api/3/user/search?query=$(jq -rn --arg s "$line" '$s | @uri')")" || return 1
+      if [ "$(echo "$users" | jq 'length')" != 1 ]; then
+        once "$base.err" "QUERY ERROR: $line: no single Jira user for this email"
+        return 1
+      fi
+      acct="$(echo "$users" | jq -r '.[0].accountId')"
+      echo "$acct" > "$base.account"
+    fi
+    echo "assignee = \"$acct\" AND statusCategory != Done"
+  else
+    echo "$line"
+  fi
+}
+
+query_events() {
+  ids=" "
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    id="$(qid "$line")"
+    base="$Q_DIR/$id"
+    ids+="$id "
+    printf '%s\n' "$line" > "$base.src"
+    jql="$(query_jql "$line" "$base")" || { [ -n "$jql" ] && echo "$jql"; continue; }
+    matches="$(query_search "$jql")"
+    rc=$?
+    if [ "$rc" = 2 ]; then
+      once "$base.err" "QUERY ERROR: $line: $(echo "$matches" | jq -r '(.errorMessages // []) | join("; ")' 2>/dev/null)"
+      continue
+    fi
+    [ "$rc" != 0 ] && continue
+    rm -f "$base.err"
+    n="$(printf '%s\n' "$matches" | grep -c .)"
+    if [ "$n" -gt "$MAX_MATCHES" ]; then
+      [ -f "$base.broad" ] || echo "QUERY TOO BROAD: $line (${n}+ cards, limit $MAX_MATCHES)"
+      touch "$base.broad"
+      continue
+    fi
+    rm -f "$base.broad"
+    old=""
+    [ -f "$base.known" ] && old="$(cat "$base.known")"
+    printf '%s\n' "$matches" | grep -v '^$' > "$base.known"
+    new="$(setdiff "$matches" "$old" | tr '\n' ' ')"
+    [ -n "$new" ] && echo "CARDS MATCHED: $line: ${new% }"
+    left="$(setdiff "$old" "$matches")"
+    [ -n "$left" ] && unmatched "$line" "$left"
+  done < "$QSNAP"
+  for src in "$Q_DIR"/*.src; do
+    [ -f "$src" ] || continue
+    id="$(basename "$src" .src)"
+    case "$ids" in *" $id "*) continue ;; esac
+    line="$(cat "$src")"
+    old="$(cat "$Q_DIR/$id.known" 2>/dev/null)"
+    rm -f "$Q_DIR/$id".*
+    [ -n "$old" ] && unmatched "$line" "$old"
+  done
+  return 0
 }
 
 is_mine() {
@@ -257,7 +356,45 @@ poll_cards() {
   echo "$now" > "$STATE_DIR/last_poll"
 }
 
+case "${2:-}" in
+  ack)
+    rm -f "$PENDING_DIR/${3:?usage: ack <KEY>}"
+    exit 0
+    ;;
+  pending)
+    for f in "$PENDING_DIR"/*; do
+      [ -f "$f" ] && echo "$(basename "$f") $(cut -d' ' -f1 "$f")"
+    done
+    exit 0
+    ;;
+  tracked)
+    tracked_keys
+    exit 0
+    ;;
+  "") ;;
+  *)
+    echo "$USAGE"
+    exit 1
+    ;;
+esac
+
+[ -f "$CARDS_FILE" ] || { echo "WATCHER ERROR: missing $CARDS_FILE"; exit 1; }
+
+[ -f "$ROOT/credentials.env" ] && . "$ROOT/credentials.env"
+[ -f "$PROJ_DIR/project.env" ] && . "$PROJ_DIR/project.env"
+
+: "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"
+: "${JIRA_API_TOKEN:?set JIRA_API_TOKEN in credentials.env}"
+: "${JIRA_BASE:?set JIRA_BASE in credentials.env or project.env}"
+
+INTERVAL="${INTERVAL:-300}"
+INCLUDE_MINE="${INCLUDE_MINE:-1}"
+WATCH_FIELDS="${WATCH_FIELDS:-description summary status assignee priority}"
+RETRY_AFTER="${RETRY_AFTER:-600}"
+MAX_MATCHES="${MAX_MATCHES:-20}"
+
 [ -f "$SNAP" ] || tokens > "$SNAP"
+[ -f "$QSNAP" ] || query_lines > "$QSNAP"
 
 MY_ID=""
 until MY_ID="$(api /rest/api/3/myself | jq -r .accountId)" && [ -n "$MY_ID" ] && [ "$MY_ID" != "null" ]; do
@@ -270,6 +407,7 @@ while true; do
     out+="$(cards_events)"$'\n'
   fi
   out+="$(subtask_events)"$'\n'
+  out+="$(query_events)"$'\n'
   out+="$(pending_events)"$'\n'
   poll_cards
   if [ -n "$(echo "$out" | tr -d '[:space:]')" ]; then

@@ -1,7 +1,7 @@
 ---
 name: jira-watch
-description: Watch Jira cards for new comments and changes without polluting the session, with one sub-session per card and per subtask. Use when the user wants to track Jira cards, to be notified about comments or description changes, or to add or remove a tracked card.
-argument-hint: "<project> [card keys...]"
+description: Watch Jira cards for new comments and changes without polluting the session, with one sub-session per card and per subtask. Tracks cards by key, by assignee email, or by JQL. Use when the user wants to track Jira cards, to be notified about comments or description changes, or to add or remove a tracked card or query.
+argument-hint: '<project> [card keys | emails | "JQL"...]'
 ---
 
 This session is the host. A background script polls Jira and exits at the first event. The exit wakes this session. The session handles the events and starts the script again. While nothing happens, the transcript gets no lines.
@@ -11,10 +11,15 @@ Each tracked card has one sub-session. The title of a sub-session is `<KEY> - <c
 Data lives in the home of this skill, `${CLAUDE_PLUGIN_DATA}/jira-watch`. `${CLAUDE_PLUGIN_DATA}` is the data directory of the `general` plugin, and all its skills share it. It survives plugin updates. Write no state in `${CLAUDE_PLUGIN_ROOT}`. All paths below are in the home.
 
 - `credentials.env` holds `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_BASE` (for example `https://example.atlassian.net`). All projects share it.
-- `projects/<project>/cards.txt` holds one card key per line. The user edits it by hand. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done.
+- `projects/<project>/cards.txt` holds one entry per line. The user edits it by hand. The script ignores blank lines and lines that start with `#`. There are three kinds of line:
+  - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done.
+  - An email, for example `jane@example.com`. It tracks every card that is assigned to this person and is not done.
+  - Any other line is a JQL query, for example `project = MHA AND labels = backend AND statusCategory != Done`. It tracks every card that the query finds.
+
+  Each card that an email or a query finds gets one sub-session, the same as a listed card.
 - `projects/<project>/child-brief.md` is optional. It holds rules that every sub-session gets in its brief.
 - `projects/<project>/state/` is the script's memory. Do not edit it.
-- `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`) or `RETRY_AFTER` (seconds, default 600).
+- `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600) or `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line).
 
 ## 1. Check the set-up
 
@@ -36,14 +41,16 @@ The user creates the token at https://id.atlassian.com/manage-profile/security/a
 
 ## 2. Set the cards
 
-Add each card key from `$ARGUMENTS` to `projects/<project>/cards.txt` (create the folder and file when missing). Do not add a key twice.
+Each argument after the project is a card key, an email, or a quoted JQL query. Add each argument as one line to `projects/<project>/cards.txt` (create the folder and file when missing). Do not add a line twice.
 
 ## 3. Reconcile the sub-sessions
 
-Do this at the start and after each card event. List the sessions with `list_sessions`. A session belongs to a key when its title starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
+Do this at the start and after each card event. List the sessions with `list_sessions`. Keep only the sessions of this host: a session whose `startedBy` is this host, and a subtask session whose `startedBy` is one of those sessions. Another host owns all other sessions, also when their titles match a key. "The session of a key" in this skill always means a session of this host. A session belongs to a key when its title starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
 
-- A card in `cards.txt` without a session: create one (see "New card").
-- A session whose key is not in `cards.txt`, and that is not the subtask of a `(*)` card: report it as stale (see "Removed card"). Report it once for each key per host session.
+Get the tracked keys with `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, and the cards that an email or a query finds. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
+
+- A listed key in `cards.txt` without a session: create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
+- A session whose key is not in the `tracked` output: report it as stale (see "Removed card"). Report it once for each key per host session.
 - Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> pending`. It prints `<KEY> <PARENT>` for each subtask that waits for a session. Handle each one as a `SUBTASK PENDING` event.
 
 ## 4. Start the watch
@@ -71,6 +78,14 @@ Read the output file. Each line is one event. Some events have indented lines be
 
 **`CARDS REMOVED: <KEY> ...`**: report each key (see "Removed card").
 
+**`CARDS MATCHED: <line>: <KEY> ...`**: an email or a query line of `cards.txt` finds these cards. Create a session for each key that has no session (see "New card"). Tell the user in one line which line found the cards.
+
+**`CARDS UNMATCHED: <line>: <KEY> ...`**: the email or query line does not find these cards any more, or the user removed the line. No other line tracks them. Report each key (see "Removed card").
+
+**`QUERY TOO BROAD: <line> (<n>+ cards, limit <MAX>)`**: the line finds more than `MAX_MATCHES` cards. The script does not change the cards of this line until it finds fewer. Tell the user and suggest a narrower line or a higher `MAX_MATCHES` in `project.env`. The script sends this event one time while the line stays too broad.
+
+**`QUERY ERROR: <line>: <message>`**: Jira rejects the JQL, or no single Jira user has this email. Tell the user and suggest a fix for the line. The script sends this event one time while the error stays.
+
 **`SUBTASK PENDING: <PARENT> <KEY> (try <n>)`**: a subtask needs a session under the session of its parent.
 1. If a session for `<KEY>` exists and was started by the parent session (`startedBy` in `list_sessions`), run `... <project> ack <KEY>`. Done.
 2. If it exists with another parent, tell the user and run `ack`.
@@ -96,6 +111,6 @@ Read the output file. Each line is one event. Some events have indented lines be
 
 ## Removed card
 
-Find the session of the key. Tell the user in one line: the sub-session [title](#session-id) is stale because the card is not tracked any more, and it gets no more updates. The user decides: add the key back to `cards.txt`, or archive the session. Do not archive the session and do not edit `cards.txt` without a clear yes. If no session matches, say so and do nothing else.
+If the key is in the `tracked` output, another line still tracks it: do nothing. Otherwise find the session of the key. Tell the user in one line: the sub-session [title](#session-id) is stale because the card is not tracked any more, and it gets no more updates. The user decides: add the key back to `cards.txt`, or archive the session. Do not archive the session and do not edit `cards.txt` without a clear yes. If no session matches, say so and do nothing else.
 
 The watch stops when the session or the app closes. Start it again in the next session.
