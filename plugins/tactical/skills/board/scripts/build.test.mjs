@@ -10,7 +10,7 @@ import { extractScript } from './build.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BUILD = join(HERE, 'build.mjs');
 const example = JSON.parse(readFileSync(join(HERE, '../assets/example.json'), 'utf8'));
-const EXAMPLE_OK = 'ok: 41 nodes, 63 edges, 3 lanes, 11 columns \u00b7 14/39 done \u00b7 3 active \u00b7 1 can start \u00b7 1 blocked \u00b7 2 open decisions \u00b7 1 open question';
+const EXAMPLE_OK = 'ok: 42 nodes, 64 edges, 3 lanes, 11 columns \u00b7 15/40 done \u00b7 3 active \u00b7 1 can start \u00b7 1 blocked \u00b7 3 open decisions \u00b7 1 unanswered';
 
 function run(...args) {
   const r = spawnSync(process.execPath, [BUILD, ...args], { encoding: 'utf8' });
@@ -51,6 +51,24 @@ test('checks the example, then writes the publishable page and the local preview
   assert.match(embedded, /Ends with <\\\/script> on purpose \\u2713/);
   assert.deepEqual(JSON.parse(embedded), data);
   assert.match(previewHtml, /^[\x00-\x7f]*$/);
+});
+
+test('accepts a clarify card that is asked but has no answer yet', () => {
+  const { file } = boardFile({
+    title: 'Ask',
+    updated: '2026-11-24',
+    nodes: [
+      { id: 'start', type: 'start', title: 'Start' },
+      { id: 'ask', type: 'clarify', title: 'Retention period', status: 'done', question: 'How long may notes stay?' },
+      { id: 'goal', type: 'goal', title: 'Goal' },
+    ],
+    edges: [{ from: 'start', to: 'ask' }, { from: 'ask', to: 'goal' }],
+  });
+
+  const check = run('check', file);
+
+  assert.equal(check.code, 0, check.out);
+  assert.match(check.out, /1 unanswered/);
 });
 
 test('folds the inbox entries into the board and deletes their files, but changes nothing when the result is invalid', () => {

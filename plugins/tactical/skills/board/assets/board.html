@@ -635,9 +635,6 @@ null
       if (n.type === 'decision' && n.status === 'done' && !hasText(n.decision)) {
         errors.push(at + 'status is done, so "decision" must name the chosen option');
       }
-      if (n.type === 'clarify' && n.status === 'done' && !hasText(n.answer)) {
-        errors.push(at + 'status is done, so "answer" must hold the reply');
-      }
       if (n.status === 'blocked' && !hasText(n.note)) {
         errors.push(at + 'status is blocked, so add a "note" that says why');
       }
@@ -959,7 +956,7 @@ null
   }
 
   function summarize(board) {
-    var s = { total: 0, done: 0, active: 0, blocked: 0, todo: 0, openDecisions: 0, openQuestions: 0, ready: readyIds(board).length };
+    var s = { total: 0, done: 0, active: 0, blocked: 0, todo: 0, openDecisions: 0, openQuestions: 0, unanswered: 0, ready: readyIds(board).length };
     graph(isObj(board) ? board : {}).nodes.forEach(function (n) {
       if (WORK_TYPES.indexOf(n.type) < 0) return;
       var status = statusOf(n);
@@ -967,6 +964,7 @@ null
       s[status]++;
       if (n.type === 'decision' && status !== 'done') s.openDecisions++;
       if (n.type === 'clarify' && status !== 'done') s.openQuestions++;
+      if (n.type === 'clarify' && status === 'done' && !hasText(n.answer)) s.unanswered++;
     });
     return s;
   }
@@ -981,7 +979,8 @@ null
     if (s.ready) parts.push(s.ready + ' can start');
     if (s.blocked) parts.push(s.blocked + ' blocked');
     if (s.openDecisions) parts.push(plural(s.openDecisions, 'open decision'));
-    if (s.openQuestions) parts.push(plural(s.openQuestions, 'open question'));
+    if (s.openQuestions) parts.push(plural(s.openQuestions, 'question') + ' to ask');
+    if (s.unanswered) parts.push(s.unanswered + ' unanswered');
     return parts.join(' \u{b7} ');
   }
 
@@ -1072,6 +1071,8 @@ window.BoardApp = function () {
   function safeUrl(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null; }
   function kindOf(n) { return KINDS.indexOf(n.type) >= 0 ? n.type : 'task'; }
   function criteriaText(count) { return count === 1 ? '1 criterion' : count + ' criteria'; }
+  function hasAnswer(n) { return text(n.answer).trim() !== ''; }
+  function statusLabel(item, status) { return item.kind === 'clarify' && status === 'done' ? 'Asked' : STATUS_LABEL[status]; }
 
   function updatedText(value, now) {
     if (value.indexOf('T') < 0) return value;
@@ -1125,7 +1126,8 @@ window.BoardApp = function () {
     if (item.kind === 'decision' || item.kind === 'clarify') {
       if (s === 'done') return null;
       if (s === 'blocked') return { text: 'blocked', cls: 'p-blocked' };
-      return item.kind === 'decision' ? { text: 'needs decision', cls: 'p-decision' } : { text: 'needs input', cls: 'p-clarify' };
+      if (item.kind === 'clarify') return { text: 'to ask', cls: 'p-clarify' };
+      return item.awaitsReply ? { text: 'waits for reply', cls: 'p-clarify' } : { text: 'needs decision', cls: 'p-decision' };
     }
     if (item.kind === 'goal') {
       if (s === 'done') return { text: '\u{2713} reached', cls: 'p-done' };
@@ -1145,8 +1147,8 @@ window.BoardApp = function () {
       return text(n.question) || text(n.note);
     }
     if (item.kind === 'clarify') {
-      if (item.status === 'done' && text(n.answer)) return '\u{2192} ' + text(n.answer);
-      return text(n.question) || text(n.note);
+      if (item.status !== 'done') return text(n.question) || text(n.note);
+      return hasAnswer(n) ? '\u{2192} ' + text(n.answer) : 'Asked \u{b7} waits for reply';
     }
     if (item.kind === 'goal' && !text(n.note) && arr(n.criteria).length) return '\u{25cb} ' + text(n.criteria[0]);
     return text(n.note);
@@ -1177,7 +1179,7 @@ window.BoardApp = function () {
     var ready = new Set(Core.readyIds(board));
     var items = placed.nodes.map(function (p) {
       var n = raw.get(p.id);
-      return { id: p.id, raw: n, kind: kindOf(n), status: Core.statusOf(n), ready: ready.has(p.id), pending: n.pending === true, pos: p, lane: lanes.get(n.lane) || null };
+      return { id: p.id, raw: n, kind: kindOf(n), status: Core.statusOf(n), ready: ready.has(p.id), awaitsReply: false, pending: n.pending === true, pos: p, lane: lanes.get(n.lane) || null };
     });
     var byId = new Map(items.map(function (i) { return [i.id, i]; }));
     var edges = [];
@@ -1186,6 +1188,9 @@ window.BoardApp = function () {
       var src = byId.get(e.from);
       var tgt = byId.get(e.to);
       var blocking = src.status !== 'done' && (tgt.status === 'active' || tgt.status === 'blocked');
+      if (tgt.kind === 'decision' && tgt.status !== 'done' && src.kind === 'clarify' && src.status === 'done' && !hasAnswer(src.raw)) {
+        tgt.awaitsReply = true;
+      }
       edges.push({
         id: 'e' + i, from: e.from, to: e.to, blocking: blocking,
         kind: blocking ? 'block' : 'seq', history: src.status === 'done', label: text(e.label),
@@ -1507,8 +1512,8 @@ window.BoardApp = function () {
 
   function StatusForm(props) {
     var item = props.item;
-    var awaitsInput = (item.kind === 'decision' || item.kind === 'clarify') && item.status !== 'done';
-    var statuses = awaitsInput ? ['todo', 'active', 'blocked'] : STATUSES;
+    var openDecision = item.kind === 'decision' && item.status !== 'done';
+    var statuses = openDecision ? ['todo', 'active', 'blocked'] : STATUSES;
     var draft = useState(null);
     var note = useState('');
     var sender = useSender(props.send);
@@ -1535,7 +1540,7 @@ window.BoardApp = function () {
                 type: 'radio', name: 'st-' + item.id, value: s, checked: status === s,
                 onChange: function () { sender.touch(); draft[1](s); },
               }),
-              STATUS_LABEL[s]);
+              statusLabel(item, s));
           })),
         h('label', { className: 'f-label', htmlFor: 'sn-' + item.id }, status === 'blocked' ? 'Note (required: why is it blocked?)' : 'Note (optional)'),
         h('textarea', {
@@ -1715,14 +1720,14 @@ window.BoardApp = function () {
           })) : null,
         !openDecision && chosen && options.indexOf(chosen) < 0 ? h('p', { className: 'd-text' }, '\u{2192} ' + chosen) : null,
         openDecision && text(n.owner) ? h('div', { className: 'd-empty' }, 'Decides: ' + text(n.owner)) : null) : null,
-      item.kind === 'clarify' ? h(Section, { title: item.status === 'done' ? 'Answered' : 'Needs input' },
+      item.kind === 'clarify' ? h(Section, { title: item.status === 'done' ? 'Asked' : 'To ask' },
         text(n.question) ? h('p', { className: 'd-question' }, text(n.question)) : null,
         text(n.owner) ? h('p', { className: 'c-ask' }, 'Ask: ', h('b', null, text(n.owner))) : null,
         text(n.message) ? h('p', { className: 'c-msg' }, text(n.message)) : null,
         text(n.message) ? h(CopyButton, { command: text(n.message), label: 'Copy message', area: true }) : null) : null,
       item.kind === 'clarify' ? h(Section, { title: 'Answer' },
-        item.status === 'done'
-          ? h('p', { className: 'c-answer' }, '\u{2192} ' + (text(n.answer) || 'No answer text'))
+        hasAnswer(n)
+          ? h('p', { className: 'c-answer' }, '\u{2192} ' + text(n.answer))
           : h(AnswerForm, { key: item.id, item: item, send: props.send })) : null,
       item.kind !== 'start' ? h(Section, { title: 'Status' }, h(StatusForm, { key: item.id, item: item, send: props.send })) : null,
       item.kind === 'goal' && criteria.length ? h(Section, { title: 'Done when \u{b7} ' + criteriaText(criteria.length) },
@@ -1767,7 +1772,8 @@ window.BoardApp = function () {
           h('span', { className: 'pill p-todo lg-done' }, 'done: faded'),
           h('span', { className: 'pill p-blocked' }, 'blocked'),
           h('span', { className: 'pill p-decision' }, 'needs decision'),
-          h('span', { className: 'pill p-clarify' }, 'needs input'),
+          h('span', { className: 'pill p-clarify' }, 'to ask'),
+          h('span', { className: 'pill p-clarify' }, 'waits for reply'),
           h('span', { className: 'pill lg-pending', title: PENDING_TITLE }, 'pending')),
         h('div', { className: 'lg-sec' }, 'Lines'),
         h('div', { className: 'lg-lines' },
