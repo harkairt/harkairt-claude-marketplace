@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { extractScript } from './build.mjs';
+import { extractScript, loadCore } from './build.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BUILD = join(HERE, 'build.mjs');
@@ -69,6 +69,17 @@ test('accepts a clarify card that is asked but has no answer yet', () => {
 
   assert.equal(check.code, 0, check.out);
   assert.match(check.out, /1 unanswered/);
+});
+
+test('a pending card passes its id to every card downstream, but not to cards before or beside it', () => {
+  const board = structuredClone(example);
+  board.nodes.find((n) => n.id === 'app-queue').pending = true;
+
+  const upstream = loadCore().pendingUpstream(board);
+
+  assert.deepEqual(upstream['app-sync-client'], ['app-queue']);
+  assert.deepEqual(upstream['api-endpoint'], []);
+  assert.equal(upstream['app-queue'], undefined);
 });
 
 test('folds the inbox entries into the board and deletes their files, but changes nothing when the result is invalid', () => {

@@ -354,6 +354,7 @@ button { font: inherit; }
   background: var(--surface); color: var(--fg); border: 1.5px dashed var(--fg);
   font-size: 10.5px; font-weight: 750; letter-spacing: 0.04em;
 }
+.pending-tag.inherited, .pill.lg-pending.inherited { color: var(--muted); border: 1.5px dotted var(--muted); font-weight: 650; }
 .react-flow__node.selected .card { outline: 2.5px solid var(--select); outline-offset: 3px; }
 .react-flow__node:focus-visible .card { outline: 2.5px dashed var(--select); outline-offset: 3px; }
 
@@ -380,6 +381,8 @@ button { font: inherit; }
 .canvas.far .card.k-goal { --stripe: var(--goal); }
 .canvas.far .now-tag, .canvas.far .pending-tag { font-size: min(calc(9.5px / var(--zoom, 1)), 30px); top: -0.95em; padding: 0.08em 0.6em; }
 .canvas.far .pending-tag { border-width: 3px; }
+/* At 30px, a pending badge and NOW together are wider than a 240px card; 20px keeps both inside its top edge. */
+.canvas.far .has-now .pending-tag, .canvas.far .pending-tag ~ .now-tag { font-size: min(calc(9.5px / var(--zoom, 1)), 20px); }
 .canvas.far .react-flow__edge-textwrapper { display: none; }
 
 .detail {
@@ -452,6 +455,9 @@ button { font: inherit; }
 .r-reason { font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .r-at { font-size: 11.5px; color: var(--muted); }
 .d-pending { margin: 8px 0 0; padding: 6px 9px; border-radius: 8px; border: 1.5px dashed var(--border); font-size: 12.5px; color: var(--muted); }
+.d-pending.inherited { border-style: dotted; }
+.d-jump { padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
+.d-jump:hover { text-decoration: underline; }
 
 .f-hint { margin: 14px 0 0; padding: 7px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12.5px; color: var(--muted); }
 .f-form { margin: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -1033,6 +1039,22 @@ null
     return next;
   }
 
+  function pendingUpstream(board) {
+    var gr = graph(isObj(board) ? board : {});
+    // No prototype: a card id such as "constructor" must not hit an inherited property.
+    var from = Object.create(null);
+    gr.nodes.forEach(function (n) {
+      if (n.pending !== true) from[n.id] = [];
+    });
+    gr.nodes.forEach(function (p) {
+      if (p.pending !== true) return;
+      reach([p.id], gr.out).forEach(function (id) {
+        if (from[id]) from[id].push(p.id);
+      });
+    });
+    return from;
+  }
+
   g.BoardCore = {
     validate: validate,
     layout: layout,
@@ -1044,6 +1066,7 @@ null
     inboxProblem: inboxProblem,
     sortInbox: sortInbox,
     applyInbox: applyInbox,
+    pendingUpstream: pendingUpstream,
   };
 })(globalThis);
 </script>
@@ -1070,7 +1093,9 @@ window.BoardApp = function () {
   var BOARD_DOC = 'board/main';
   var INBOX = 'inbox';
   var NOTES = 'notes';
-  var PENDING_TITLE = 'Changed here. Claude applies it on the next board update.';
+  var APPLY_LATER = 'Claude applies it on the next board update.';
+  var PENDING_TITLE = 'Changed here. ' + APPLY_LATER;
+  var NEEDS_CHANGED = 'Needs a card that changed here:';
   var LOCAL_HINT = 'Open the published board to make changes.';
   var ELLIPSIS = '\u{2026}';
   var THEME_KEY = 'tactical-board-theme';
@@ -1083,6 +1108,8 @@ window.BoardApp = function () {
   function criteriaText(count) { return count === 1 ? '1 criterion' : count + ' criteria'; }
   function hasAnswer(n) { return text(n.answer).trim() !== ''; }
   function statusLabel(item, status) { return item.kind === 'clarify' && status === 'done' ? 'Asked' : STATUS_LABEL[status]; }
+  function titleOf(item) { return text(item.raw.title) || item.id; }
+  function inheritedTitle(item) { return NEEDS_CHANGED + ' ' + item.pendingFrom.map(titleOf).join(', ') + '. ' + APPLY_LATER; }
 
   function updatedText(value, now) {
     if (value.indexOf('T') < 0) return value;
@@ -1199,6 +1226,10 @@ window.BoardApp = function () {
       return { id: p.id, raw: n, kind: kindOf(n), status: Core.statusOf(n), ready: ready.has(p.id), awaitsReply: false, pending: n.pending === true, pos: p, lane: lanes.get(n.lane) || null };
     });
     var byId = new Map(items.map(function (i) { return [i.id, i]; }));
+    var upstream = Core.pendingUpstream(board);
+    items.forEach(function (i) {
+      i.pendingFrom = arr(upstream[i.id]).map(function (id) { return byId.get(id); });
+    });
     var edges = [];
     arr(board.edges).forEach(function (e, i) {
       if (!isObj(e) || !byId.has(e.from) || !byId.has(e.to) || e.from === e.to) return;
@@ -1410,9 +1441,10 @@ window.BoardApp = function () {
     var top = typeLabel || pill
       ? h('div', { className: 'c-top' }, typeLabel, pill ? h('span', { className: 'pill ' + pill.cls }, pill.text) : null)
       : null;
-    return h('div', { className: 'card-wrap' },
+    return h('div', { className: 'card-wrap' + (item.status === 'active' ? ' has-now' : '') },
       h(RF.Handle, { type: 'target', position: RF.Position.Left, className: 'hid', isConnectable: false }),
-      item.pending ? h('span', { className: 'pending-tag', title: PENDING_TITLE }, 'pending') : null,
+      item.pending ? h('span', { className: 'pending-tag', title: PENDING_TITLE }, 'pending')
+        : item.pendingFrom.length ? h('span', { className: 'pending-tag inherited', title: inheritedTitle(item) }, 'pending') : null,
       item.status === 'active' ? h('span', { className: 'now-tag' }, 'NOW') : null,
       h('div', { className: cls },
         top,
@@ -1737,6 +1769,11 @@ window.BoardApp = function () {
       h('h2', null, text(n.title) || item.id),
       lane ? h('div', { className: 'd-lane' }, lane) : null,
       item.pending ? h('p', { className: 'd-pending' }, h('b', null, 'Pending. '), PENDING_TITLE) : null,
+      item.pendingFrom.length ? h('p', { className: 'd-pending inherited' }, h('b', null, 'Pending upstream. '), NEEDS_CHANGED + ' ',
+        item.pendingFrom.map(function (up, i) {
+          return h(React.Fragment, { key: up.id }, i ? ', ' : null,
+            h('button', { type: 'button', className: 'd-jump', onClick: function () { props.onJump(up.id); }, title: 'Show ' + titleOf(up) }, titleOf(up)));
+        }), '.') : null,
       text(n.note) ? h('p', { className: 'd-note' + (item.status === 'blocked' ? ' blocked' : '') }, text(n.note)) : null,
       item.kind !== 'start' && !props.send ? h('p', { className: 'f-hint' }, LOCAL_HINT) : null,
       item.kind === 'decision' ? h(Section, { title: openDecision ? 'Decide' : 'Decision' },
@@ -1802,8 +1839,10 @@ window.BoardApp = function () {
           h('span', { className: 'pill p-blocked' }, 'blocked'),
           h('span', { className: 'pill p-decision' }, 'needs decision'),
           h('span', { className: 'pill p-clarify' }, 'to ask'),
-          h('span', { className: 'pill p-clarify' }, 'waits for reply'),
-          h('span', { className: 'pill lg-pending', title: PENDING_TITLE }, 'pending')),
+          h('span', { className: 'pill p-clarify' }, 'waits for reply')),
+        h('div', { className: 'lg-pills' },
+          h('span', { className: 'pill lg-pending', title: PENDING_TITLE }, 'pending'),
+          h('span', { className: 'pill lg-pending inherited', title: 'A card that this card needs changed here. ' + APPLY_LATER }, 'pending upstream')),
         h('div', { className: 'lg-sec' }, 'Lines'),
         h('div', { className: 'lg-lines' },
           h(LineSample, { kind: 'seq', label: 'needs: waits until done' }),
