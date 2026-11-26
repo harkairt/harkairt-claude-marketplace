@@ -24,7 +24,7 @@ These steps always run on Claude:
 
 Arguments: `verdict=both diagram=codex review=claude`.
 - If an argument is missing and a user is present, ask for all missing ones in ONE `AskUserQuestion` call. Put the default first, as recommended.
-- If the run is unattended (a scheduled task), use the defaults without a question: `verdict=claude diagram=codex review=claude`.
+- If the run is unattended (a scheduled task), use the defaults without a question: `verdict=codex diagram=codex review=claude`.
 
 Do not pass `--model` or `--effort` to Codex: `~/.codex/config.toml` sets them. Read the model and the effort from that file for the report.
 
