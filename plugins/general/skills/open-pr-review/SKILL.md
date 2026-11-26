@@ -1,7 +1,6 @@
 ---
 name: open-pr-review
-description: Review each open PR into .git/reviews, draw diagrams for code changes, and post one diagram comment. Asks which harness (Claude or Codex) runs each step.
-disable-model-invocation: true
+description: Review each open PR into .git/reviews, draw diagrams for code changes, and post one diagram comment, with Claude or Codex per step. Use when a scheduled task or the user asks to review the open PRs with diagrams.
 ---
 
 Take each open PR through a **review**: a folder of private review files, then diagrams, then one diagram comment. You orchestrate. Run the heavy steps of each PR in subagents.
