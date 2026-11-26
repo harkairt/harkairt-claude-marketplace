@@ -59,7 +59,7 @@ Use `/phrasing:phrase` to explain the PR: the issue or request that it solves, a
 
 ### 3. Verdict
 
-Run the verdict on the configured harness. Write `pr-verdict.md`. If `verdict=both`, write one file with two sections. In the Codex section, mark each finding that Claude confirmed.
+Run the verdict on the configured harness. Tell each harness, Claude and Codex, to read `REVIEW.md` at the repository root first and to obey it: where to look, the risk depth of each path, and what to report. If `REVIEW.md` does not exist, say so in `pr-verdict.md`. Write `pr-verdict.md`. If `verdict=both`, write one file with two sections. In the Codex section, mark each finding that Claude confirmed.
 
 Then write `brief-review.md`: only the important points, no nits, simple English. Explain each issue so that a junior developer understands it.
 
