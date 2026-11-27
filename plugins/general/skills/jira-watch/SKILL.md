@@ -12,14 +12,25 @@ Data lives in the home of this skill, `${CLAUDE_PLUGIN_DATA}/jira-watch`. `${CLA
 
 - `credentials.env` holds `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_BASE` (for example `https://example.atlassian.net`). All projects share it.
 - `projects/<project>/cards.txt` holds one entry per line. The user edits it by hand. The script ignores blank lines and lines that start with `#`. There are three kinds of line:
-  - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done.
+  - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done, and the done subtasks in their grace period (see "Done subtasks").
   - An email, for example `jane@example.com`. It tracks every card that is assigned to this person and is not done.
   - Any other line is a JQL query, for example `project = MHA AND labels = backend AND statusCategory != Done`. It tracks every card that the query finds.
 
   Each card that an email or a query finds gets one sub-session, the same as a listed card.
 - `projects/<project>/child-brief.md` is optional. It holds rules that every sub-session gets in its brief.
 - `projects/<project>/state/` is the script's memory. Do not edit it.
-- `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600) or `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line).
+- `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600) or `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line) or `DONE_GRACE_DAYS` (default 7, how many days a done subtask keeps sending updates, see "Done subtasks").
+
+## Done subtasks
+
+A relevant answer can arrive after a subtask is done. So a done subtask keeps sending updates for a grace period:
+
+- The script tracks a done subtask for `DONE_GRACE_DAYS` days. It reports the comments and the changes of the card as for any other card.
+- The grace period starts when the script first sees the subtask change to done. A subtask that is already done at the first start counts from its resolution date in Jira. If that date is older than the grace period, the script does not track the subtask at all.
+- The grace period ends early when the user removes the parent from `cards.txt` or removes its `(*)`.
+- At the end, the script sends `SUBTASK RETIRED` one time and stops. The script never sends `SUBTASK PENDING` for a done subtask.
+
+The script does not know the sessions. The host does. So the host decides what to do with an event of a done subtask: it acts only when a session for the key exists. If no session exists, the host ignores the event and creates no session. The user sees nothing about such a subtask.
 
 ## 1. Check the set-up
 
@@ -47,7 +58,7 @@ Each argument after the project is a card key, an email, or a quoted JQL query. 
 
 Do this at the start and after each card event. List the sessions with `list_sessions`. Keep only the sessions of this host: a session whose `startedBy` is this host, and a subtask session whose `startedBy` is one of those sessions. Another host owns all other sessions, also when their titles match a key. "The session of a key" in this skill always means a session of this host. A session belongs to a key when its title starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
 
-Get the tracked keys with `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, and the cards that an email or a query finds. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
+Get the tracked keys with `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, and the cards that an email or a query finds. A session of a done subtask in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
 
 - A listed key in `cards.txt` without a session: create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
 - A session whose key is not in the `tracked` output: report it as stale (see "Removed card"). Report it once for each key per host session.
@@ -70,9 +81,10 @@ Read the output file. Each line is one event. Some events have indented lines be
 **`NEW COMMENT <KEY> id=<id> by <name>: <text>`** and **`EDITED COMMENT ...`**
 1. Tell the user in one line: card, author, first words.
 2. Send a PushNotification when the author is someone else.
-3. Forward it to the session of the card with SendMessage.
+3. Forward it to the session of the card with SendMessage. If the card is a done subtask in its grace period, add a short note that the card is done, and send the PushNotification and the user line only when a session exists. Without a session, ignore the event.
+4. For a done subtask, remind the user one time per host session and per key that the session can be archived. Do not archive it.
 
-**`CARD CHANGED <KEY> by <name>: <change>`**: the description, summary, status, assignee or priority changed. A description change comes with `-` (removed) and `+` (added) lines. Handle it as a comment: tell the user in one line what changed, for example "added requirement: ...", push when the author is someone else, and forward the full text to the session of the card.
+**`CARD CHANGED <KEY> by <name>: <change>`**: the description, summary, status, assignee or priority changed. A description change comes with `-` (removed) and `+` (added) lines. Handle it as a comment: tell the user in one line what changed, for example "added requirement: ...", push when the author is someone else, and forward the full text to the session of the card. For a done subtask, follow the rules of `NEW COMMENT` for the note, the missing session and the archive reminder.
 
 **`CARDS ADDED: <KEY> ...`**: create a session for each key (see "New card").
 
@@ -95,9 +107,11 @@ Read the output file. Each line is one event. Some events have indented lines be
 
 **`SUBTASK STUCK: <PARENT> <KEY>`**: 3 tries did not create the session. Tell the user. Do not create a flat session. The user decides.
 
-**`SUBTASK DONE: <PARENT> <KEY>`**: the subtask is resolved. Tell the user that its session gets no more updates and the user can archive it. Do not archive it.
+**`SUBTASK DONE: <PARENT> <KEY>`**: the subtask is resolved. Its session still gets updates for `DONE_GRACE_DAYS` days. If a session for `<KEY>` exists, tell the user that the card is done and ask whether to archive the session. Archive it only after a clear yes. Mark the key as reminded, so the reminder in `NEW COMMENT` does not repeat. If no session exists, do nothing.
 
-**`SUBTASK GONE: <PARENT> <KEY>`** and **`SUBTASKS OFF: <PARENT>: <KEY> ...`**: the subtask is not under a tracked parent any more. Report each as a stale session (see "Removed card").
+**`SUBTASK RETIRED: <PARENT> <KEY>`**: the grace period of the subtask ended. The script sends no more events for it. If a session for `<KEY>` exists, tell the user one time that the session gets no more updates and the user can archive it. Do not archive it. If no session exists, do nothing.
+
+**`SUBTASK GONE: <PARENT> <KEY>`** and **`SUBTASKS OFF: <PARENT>: <KEY> ...`**: the subtask is not under a tracked parent any more (this includes done subtasks in their grace period). Report each as a stale session (see "Removed card").
 
 **`WATCHER ERROR ...`**: the set-up is wrong. Tell the user and do not restart in a loop.
 

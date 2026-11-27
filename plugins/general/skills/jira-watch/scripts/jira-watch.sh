@@ -58,7 +58,7 @@ setdiff() {
 }
 
 known_subtasks() {
-  [ -f "$SUB_DIR/$1.known" ] && awk '{print $1}' "$SUB_DIR/$1.known"
+  [ -f "$SUB_DIR/$1.known" ] && awk '$2 != "retired" {print $1}' "$SUB_DIR/$1.known"
 }
 
 drop_subtasks() {
@@ -102,28 +102,50 @@ cards_events() {
 subtask_events() {
   flagged="$(tokens | flagged_of)"
   [ -z "$flagged" ] && return 0
-  json="$(search "parent in ($(echo "$flagged" | paste -sd, -))" "status,parent")" || return 0
+  json="$(search "parent in ($(echo "$flagged" | paste -sd, -))" "status,parent,resolutiondate")" || return 0
   now="$(date +%s)"
+  grace=$((DONE_GRACE_DAYS * 86400))
   for parent in $flagged; do
     known="$SUB_DIR/$parent.known"
-    current="$(echo "$json" | jq -r --arg p "$parent" '.issues[] | select(.fields.parent.key == $p) | "\(.key) \(if .fields.status.statusCategory.key == "done" then "done" else "open" end)"' | sort)"
-    while read -r key state; do
+    current="$(echo "$json" | jq -r --arg p "$parent" '.issues[] | select(.fields.parent.key == $p) | "\(.key) \(if .fields.status.statusCategory.key == "done" then "done" else "open" end) \((.fields.resolutiondate // "")[0:19] | if . == "" then "" else (strptime("%Y-%m-%dT%H:%M:%S") | mktime) end)"' | sort)"
+    next=""
+    while read -r key state resolved; do
       [ -z "$key" ] && continue
       prev=""
-      [ -f "$known" ] && prev="$(awk -v k="$key" '$1 == k {print $2}' "$known")"
-      if [ "$state" = "open" ] && [ "$prev" != "open" ]; then
-        printf '%s %s 0\n' "$parent" "$now" > "$PENDING_DIR/$key"
-      elif [ "$state" = "done" ] && [ "$prev" = "open" ]; then
-        rm -f "$PENDING_DIR/$key"
-        echo "SUBTASK DONE: $parent $key"
+      since=""
+      [ -f "$known" ] && read -r _ prev since <<< "$(grep -m1 "^$key " "$known")"
+      [ "$prev" = "done" ] && [ -z "$since" ] && prev="retired"
+      if [ "$state" = "open" ]; then
+        [ "$prev" != "open" ] && printf '%s %s 0\n' "$parent" "$now" > "$PENDING_DIR/$key"
+        next+="$key open"$'\n'
+        continue
       fi
+      case "$prev" in
+        open)
+          rm -f "$PENDING_DIR/$key"
+          echo "SUBTASK DONE: $parent $key"
+          next+="$key done $now"$'\n'
+          ;;
+        retired)
+          next+="$key retired"$'\n'
+          ;;
+        *)
+          [ -z "$since" ] && since="${resolved:-$now}"
+          if [ $((now - since)) -ge "$grace" ]; then
+            [ "$prev" = "done" ] && echo "SUBTASK RETIRED: $parent $key"
+            next+="$key retired"$'\n'
+          else
+            next+="$key done $since"$'\n'
+          fi
+          ;;
+      esac
     done <<< "$current"
     if [ -f "$known" ]; then
       for key in $(awk '$2 == "open" {print $1}' "$known"); do
         echo "$current" | grep -q "^$key " || { rm -f "$PENDING_DIR/$key"; echo "SUBTASK GONE: $parent $key"; }
       done
     fi
-    printf '%s\n' "$current" | grep -v '^$' > "$known"
+    printf '%s' "$next" > "$known"
   done
   return 0
 }
@@ -149,7 +171,7 @@ tracked_keys() {
   {
     [ -f "$SNAP" ] && strip_flag < "$SNAP"
     for f in "$SUB_DIR"/*.known; do
-      [ -f "$f" ] && awk '$2 == "open" {print $1}' "$f"
+      [ -f "$f" ] && awk '$2 == "open" || $2 == "done" {print $1}' "$f"
     done
     for f in "$Q_DIR"/*.known; do
       [ -f "$f" ] && cat "$f"
@@ -392,6 +414,7 @@ INCLUDE_MINE="${INCLUDE_MINE:-1}"
 WATCH_FIELDS="${WATCH_FIELDS:-description summary status assignee priority}"
 RETRY_AFTER="${RETRY_AFTER:-600}"
 MAX_MATCHES="${MAX_MATCHES:-20}"
+DONE_GRACE_DAYS="${DONE_GRACE_DAYS:-7}"
 
 [ -f "$SNAP" ] || tokens > "$SNAP"
 [ -f "$QSNAP" ] || query_lines > "$QSNAP"
