@@ -6,7 +6,7 @@ argument-hint: '<project> [card keys | emails | "JQL"...]'
 
 This session is the host. A background script polls Jira and exits at the first event. The exit wakes this session. The session handles the events and starts the script again. While nothing happens, the transcript gets no lines.
 
-Each tracked card has one sub-session. The title of a sub-session is `<KEY> - <card title>`.
+Each tracked card has one sub-session. The script decides the title of each sub-session (see "Session titles").
 
 Data lives in the home of this skill, `${CLAUDE_PLUGIN_DATA}/jira-watch`. `${CLAUDE_PLUGIN_DATA}` is the data directory of the `general` plugin, and all its skills share it. It survives plugin updates. Write no state in `${CLAUDE_PLUGIN_ROOT}`. All paths below are in the home.
 
@@ -20,6 +20,22 @@ Data lives in the home of this skill, `${CLAUDE_PLUGIN_DATA}/jira-watch`. `${CLA
 - `projects/<project>/child-brief.md` is optional. It holds rules that every sub-session gets in its brief.
 - `projects/<project>/state/` is the script's memory. Do not edit it.
 - `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600) or `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line) or `DONE_GRACE_DAYS` (default 7, how many days a done subtask keeps sending updates, see "Done subtasks").
+
+## Session titles
+
+The title of a sub-session is `<prefixes><KEY> - <card summary>`, for example `🫡 MHA-231 - Fix login`. A card without prefixes has the title `MHA-231 - Fix login`.
+
+The prefix rules, in this order:
+
+1. `🫡 `: the card is assigned to the user of `credentials.env`.
+2. `🫥 `: the card was assigned to the user of `credentials.env` before, but is not now. Rule 1 wins. Jira checks the history on the server (`assignee WAS currentUser()`), so the script reads no history for this rule.
+
+The script computes the title. It is the single source of truth. The host only copies the title of the script.
+
+- The script stores the title of each tracked card and sends `TITLE` when the title changes. A change of the assignee or of the summary changes the title.
+- `... <project> titles` prints `<KEY> <title>` for each tracked card that has a title.
+- A new session gets the title of its key from `titles`. If the key has no title yet, use `<KEY> - <card summary>`. The next `TITLE` event corrects it.
+- If the app asks the user to approve a rename, the user set the title of that session by hand. If the user declines, keep the title of that session for the rest of this host session.
 
 ## Done subtasks
 
@@ -56,13 +72,14 @@ Each argument after the project is a card key, an email, or a quoted JQL query. 
 
 ## 3. Reconcile the sub-sessions
 
-Do this at the start and after each card event. List the sessions with `list_sessions`. Keep only the sessions of this host: a session whose `startedBy` is this host, and a subtask session whose `startedBy` is one of those sessions. Another host owns all other sessions, also when their titles match a key. "The session of a key" in this skill always means a session of this host. A session belongs to a key when its title starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
+Do this at the start and after each card event. List the sessions with `list_sessions`. Keep only the sessions of this host: a session whose `startedBy` is this host, and a subtask session whose `startedBy` is one of those sessions. Another host owns all other sessions, also when their titles match a key. "The session of a key" in this skill always means a session of this host. A session belongs to a key when its title, after its leading characters that are not letters (the prefixes, for example `🫡 `), starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). Keys always start with a letter, and prefixes have no letters. A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
 
 Get the tracked keys with `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, and the cards that an email or a query finds. A session of a done subtask in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
 
 - A listed key in `cards.txt` without a session: create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
 - A session whose key is not in the `tracked` output: report it as stale (see "Removed card"). Report it once for each key per host session.
 - Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> pending`. It prints `<KEY> <PARENT>` for each subtask that waits for a session. Handle each one as a `SUBTASK PENDING` event.
+- Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> titles`. Rename each session of this host whose title differs from the title of its key with `set_session_title` (see "Session titles"). This also covers the subtask sessions that a parent session created after the `TITLE` event.
 
 ## 4. Start the watch
 
@@ -101,7 +118,7 @@ Read the output file. Each line is one event. Some events have indented lines be
 **`SUBTASK PENDING: <PARENT> <KEY> (try <n>)`**: a subtask needs a session under the session of its parent.
 1. If a session for `<KEY>` exists and was started by the parent session (`startedBy` in `list_sessions`), run `... <project> ack <KEY>`. Done.
 2. If it exists with another parent, tell the user and run `ack`.
-3. Otherwise find the session of `<PARENT>` and send it a message: start a sub-session for `<KEY>` with `start_session`, title `<KEY> - <card title>`, and the brief from "New card". Never create the session here: the app links a session to the session that started it, and that link is the hierarchy.
+3. Otherwise find the session of `<PARENT>` and send it a message: start a sub-session for `<KEY>` with `start_session`, the title of `<KEY>` (see "Session titles"), and the brief from "New card". Never create the session here: the app links a session to the session that started it, and that link is the hierarchy.
 4. If `<PARENT>` has no session, create it first (see "New card") and ask it as soon as it exists.
 5. Do not run `ack` after sending. The script repeats the event after `RETRY_AFTER` seconds, up to 3 tries. A session that now exists ends the retry (step 1).
 
@@ -113,13 +130,15 @@ Read the output file. Each line is one event. Some events have indented lines be
 
 **`SUBTASK GONE: <PARENT> <KEY>`** and **`SUBTASKS OFF: <PARENT>: <KEY> ...`**: the subtask is not under a tracked parent any more (this includes done subtasks in their grace period). Report each as a stale session (see "Removed card").
 
+**`TITLE <KEY>: <title>`**: the title for the key changed (see "Session titles"). Handle it after the events that create sessions. If the session of the key exists and its title differs, rename it to `<title>` with `set_session_title`. Rename it silently, with no user line and no PushNotification. If no session exists, do nothing: the session gets the title when it is created.
+
 **`WATCHER ERROR ...`**: the set-up is wrong. Tell the user and do not restart in a loop.
 
 ## New card
 
-1. Read the card title and description with the Atlassian tools.
+1. Read the card summary and description with the Atlassian tools.
 2. Start a sub-session with `start_session`. Use `initiation: "user_asked"`, because the user asked for this by adding the key. Use `context: "fresh"` and `use_worktree: false`.
-3. Set the title to `<KEY> - <card title>`. Rename it with `set_session_title` when `start_session` names it otherwise.
+3. Give the session the title of its key (see "Session titles"). Rename the session with `set_session_title` when `start_session` names it otherwise.
 4. The brief must say that the sub-session owns this card for communication and description work only, and writes no code. It reads the card, reports what the card asks, its state and open questions, and drafts messages. It never edits or comments on Jira and never sends a message without a clear yes from the user. Add the rules from `child-brief.md` when the file exists.
 5. Tell the user in one line that the card is tracked and which session handles it.
 

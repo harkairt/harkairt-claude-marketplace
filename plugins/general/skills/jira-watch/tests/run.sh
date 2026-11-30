@@ -26,6 +26,7 @@ case "$url" in
   */search/jql)
     case "$jql" in
       "parent in"*) body="$(cat "$FAKE_DIR/subtasks.json")" ;;
+      *"assignee WAS currentUser()") body="$(cat "$FAKE_DIR/was.json" 2>/dev/null || echo '{"issues":[],"isLast":true}')" ;;
       "key in"*) body="$(cat "$FAKE_DIR/keys.json")" ;;
       *) body='{"issues":[],"isLast":true}' ;;
     esac ;;
@@ -33,6 +34,9 @@ case "$url" in
     key="${url#*/issue/}"; key="${key%%/*}"
     body="$(cat "$FAKE_DIR/comments-$key.json" 2>/dev/null || echo '{"comments":[]}')" ;;
   */changelog*) body='{"values":[],"isLast":true}' ;;
+  */issue/*)
+    key="${url#*/issue/}"; key="${key%%\?*}"
+    body="$(cat "$FAKE_DIR/issue-$key.json" 2>/dev/null || echo '{"fields":{"summary":"Card","assignee":null}}')" ;;
 esac
 printf '%s' "$body"
 [ "$with_code" = 1 ] && printf '\n200'
@@ -77,6 +81,18 @@ comment() {
   echo "{\"comments\":[{\"id\":\"$2\",\"updated\":\"u1\",\"author\":{\"accountId\":\"other\",\"displayName\":\"Ann\"},\"body\":{\"type\":\"doc\",\"content\":[{\"text\":\"$3\"}]}}]}" > "$FAKE_DIR/comments-$1.json"
 }
 
+issue() {
+  local assignee=null
+  [ -n "${3:-}" ] && assignee="{\"accountId\":\"$3\"}"
+  echo "{\"fields\":{\"summary\":\"$2\",\"assignee\":$assignee}}" > "$FAKE_DIR/issue-$1.json"
+}
+
+was_mine() {
+  local keys="" k
+  for k in "$@"; do keys+="{\"key\":\"$k\"},"; done
+  echo "{\"issues\":[${keys%,}],\"isLast\":true}" > "$FAKE_DIR/was.json"
+}
+
 env_set() {
   printf '%s\n' "$1" >> "$JIRA_WATCH_HOME/projects/p/project.env"
 }
@@ -114,7 +130,7 @@ new_case first
 subtasks P-3:done:1 P-4:done:30 P-5:open
 run_watch
 check "open subtask gets SUBTASK PENDING" 'has "SUBTASK PENDING: P-1 P-5"'
-check "recent done subtask gets no event" '! has "P-3"'
+check "recent done subtask gets no event" '! grep -v "^TITLE " "$OUT" | grep -qF P-3'
 check "old done subtask gets no event" '! has "P-4"'
 check "pending lists only the open subtask" '[ "$(sub pending)" = "P-5 P-1" ]'
 check "tracked has the recent done subtask" 'sub tracked | grep -qx P-3'
@@ -182,6 +198,33 @@ sub ack P-2
 echo "P-1" > "$JIRA_WATCH_HOME/projects/p/cards.txt"
 run_watch
 check "unflagging the parent ends tracking of done subtasks" 'has "SUBTASKS OFF: P-1: P-2 P-3" && ! sub tracked | grep -qx P-3'
+
+echo "# session titles"
+new_case titles
+env_set INCLUDE_MINE=0
+subtasks P-2:open
+issue P-1 "Fix login" me
+issue P-2 "Sub" other
+was_mine P-1
+run_watch
+check "card of the user gets 🫡" 'has "TITLE P-1: 🫡 P-1 - Fix login"'
+check "card that was never mine gets no prefix" 'has "TITLE P-2: P-2 - Sub"'
+check "titles lists the stored titles" '[ "$(sub titles)" = "$(printf "P-1 🫡 P-1 - Fix login\nP-2 P-2 - Sub")" ]'
+sub ack P-2
+issue P-1 "Fix login" other
+issue P-2 "Sub" me
+was_mine P-1 P-2
+run_watch
+check "assigning away gives 🫥" 'has "TITLE P-1: 🫥 P-1 - Fix login"'
+check "self-assign gives 🫡, also with INCLUDE_MINE=0" 'has "TITLE P-2: 🫡 P-2 - Sub"'
+run_watch
+check "no repeat of TITLE" 'has "NO EVENT"'
+issue P-2 "Sub v2" me
+run_watch
+check "summary change gives TITLE" 'has "TITLE P-2: 🫡 P-2 - Sub v2" && ! has "TITLE P-1"'
+issue P-1 "Fix login" me
+run_watch
+check "assigning back gives only 🫡" 'has "TITLE P-1: 🫡 P-1 - Fix login" && ! has "🫥"'
 
 echo
 echo "passed: $PASS, failed: $FAIL"

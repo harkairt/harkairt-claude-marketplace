@@ -2,7 +2,7 @@
 set -u
 
 ROOT="${JIRA_WATCH_HOME:?set JIRA_WATCH_HOME to the plugin data directory}"
-USAGE="usage: jira-watch.sh <project> [ack <KEY> | pending | tracked]"
+USAGE="usage: jira-watch.sh <project> [ack <KEY> | pending | tracked | titles]"
 PROJECT="${1:?$USAGE}"
 PROJ_DIR="$ROOT/projects/$PROJECT"
 CARDS_FILE="$PROJ_DIR/cards.txt"
@@ -200,7 +200,7 @@ unmatched() {
   return 0
 }
 
-query_search() {
+search_keys() {
   found=""
   token=""
   while true; do
@@ -209,7 +209,7 @@ query_search() {
     [ "$rc" = 2 ] && { printf '%s\n' "$page"; return 2; }
     [ "$rc" != 0 ] && return 1
     found+="$(echo "$page" | jq -r '.issues[].key')"$'\n'
-    [ "$(printf '%s' "$found" | grep -c .)" -gt "$MAX_MATCHES" ] && break
+    [ -n "${2:-}" ] && [ "$(printf '%s' "$found" | grep -c .)" -gt "$2" ] && break
     [ "$(echo "$page" | jq -r '.isLast // false')" = true ] && break
     token="$(echo "$page" | jq -r '.nextPageToken // empty')"
     [ -z "$token" ] && break
@@ -246,7 +246,7 @@ query_events() {
     ids+="$id "
     printf '%s\n' "$line" > "$base.src"
     jql="$(query_jql "$line" "$base")" || { [ -n "$jql" ] && echo "$jql"; continue; }
-    matches="$(query_search "$jql")"
+    matches="$(search_keys "$jql" "$MAX_MATCHES")"
     rc=$?
     if [ "$rc" = 2 ]; then
       once "$base.err" "QUERY ERROR: $line: $(echo "$matches" | jq -r '(.errorMessages // []) | join("; ")' 2>/dev/null)"
@@ -360,6 +360,24 @@ process_history() {
   done
 }
 
+title_of() {
+  assignee="$(echo "$2" | jq -r '.fields.assignee.accountId // ""')"
+  prefix=""
+  [ "$assignee" = "$MY_ID" ] && prefix+="🫡 "
+  [ "$assignee" != "$MY_ID" ] && [ "$3" = 1 ] && prefix+="🫥 "
+  printf '%s%s - %s\n' "$prefix" "$1" "$(echo "$2" | jq -r '.fields.summary // ""')"
+}
+
+process_title() {
+  key="$1"
+  file="$STATE_DIR/$key.title"
+  json="$(api "/rest/api/3/issue/$key?fields=summary,assignee")" || return 0
+  title="$(title_of "$key" "$json" "$2")"
+  [ -f "$file" ] && [ "$(cat "$file")" = "$title" ] && return 0
+  printf '%s\n' "$title" > "$file"
+  out+="TITLE $key: $title"$'\n'
+}
+
 poll_cards() {
   keys="$(watch_keys)"
   [ -z "$keys" ] && return 0
@@ -369,11 +387,22 @@ poll_cards() {
   [ "$last" != 0 ] && mins=$(( (now - last) / 60 + 3 ))
   res="$(search "key in ($(echo "$keys" | paste -sd, -)) AND updated >= -${mins}m" "updated")" || return 0
   changed="$(echo "$res" | jq -r '.issues[].key')"
+  todo=""
   for key in $keys; do
-    if [ ! -f "$STATE_DIR/$key.seen" ] || [ ! -f "$STATE_DIR/$key.hist" ] || echo "$changed" | grep -qx "$key"; then
-      process_comments "$key"
-      process_history "$key"
+    if [ ! -f "$STATE_DIR/$key.seen" ] || [ ! -f "$STATE_DIR/$key.hist" ] || [ ! -f "$STATE_DIR/$key.title" ] || echo "$changed" | grep -qx "$key"; then
+      todo+="$key"$'\n'
     fi
+  done
+  was_mine=""
+  if [ -n "$todo" ]; then
+    was_mine="$(search_keys "key in ($(printf '%s' "$todo" | paste -sd, -)) AND assignee WAS currentUser()")" || return 0
+  fi
+  for key in $todo; do
+    was=0
+    echo "$was_mine" | grep -qx "$key" && was=1
+    process_comments "$key"
+    process_history "$key"
+    process_title "$key" "$was"
   done
   echo "$now" > "$STATE_DIR/last_poll"
 }
@@ -391,6 +420,12 @@ case "${2:-}" in
     ;;
   tracked)
     tracked_keys
+    exit 0
+    ;;
+  titles)
+    for key in $(tracked_keys); do
+      [ -f "$STATE_DIR/$key.title" ] && echo "$key $(cat "$STATE_DIR/$key.title")"
+    done
     exit 0
     ;;
   "") ;;
