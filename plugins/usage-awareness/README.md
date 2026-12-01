@@ -35,16 +35,20 @@ The `config` file in the plugin has these keys:
 - `MOD_FRESH_SECONDS` (default `600`): while the cache from the mod is younger than this, the plugin uses it and does not call the API.
 - `FETCH_INTERVAL_SECONDS` (default `300`): when the mod cache is older, the plugin calls the API a maximum of 1 time in this period. This limit applies also to a failed call.
 
-All sessions use the same cache.
+All sessions of the same config dir use the same cache.
 
 ## Data source
 
-The cache is `/tmp/claude_usage_awareness/usage.json`.
+Each Claude Code config dir has its own cache, because each config dir can use a different account. The cache is `/tmp/claude_usage_awareness/<key>/usage.json`. The key is the first 8 hex digits of the SHA-256 of the config dir path: `CLAUDE_CONFIG_DIR`, or `$HOME/.claude` when it is not set. The plugin uses the path exactly as it is in the variable. To find the key of a config dir:
+
+```sh
+printf '%s' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" | shasum -a 256 | cut -c1-8
+```
 
 1. The mod (`hooks/register.ts`) writes the cache. It reads the usage from the Claude Code session (`$.session.usage()`): the same numbers that each reply of the model gives. It writes the cache when the session starts and after each turn. It sends no request. The mod runs in the terminal and in the Code tab of the desktop app.
-2. The API is the fallback. When the mod cache is old, the plugin sends `GET https://api.anthropic.com/api/oauth/usage` with the OAuth token of Claude Code. It reads the token from the macOS keychain (`Claude Code-credentials`), or from `~/.claude/.credentials.json`. The plugin does not write the token to the output, a log, or a file.
+2. The API is the fallback. When the mod cache is old, the plugin sends `GET https://api.anthropic.com/api/oauth/usage` with the OAuth token of Claude Code. It reads the token from the macOS keychain item of the config dir, or from `<config dir>/.credentials.json`. The keychain item is the same item that Claude Code uses: `Claude Code-credentials` when `CLAUDE_CONFIG_DIR` is not set, and `Claude Code-credentials-<key>` when it is set. The plugin does not write the token to the output, a log, or a file.
 
-The API can reply with HTTP 429 (too many requests). Then the plugin keeps the time from the `retry-after` header in `/tmp/claude_usage_awareness/api_retry_until`. Until that time, the plugin does not call the API.
+The API can reply with HTTP 429 (too many requests). Then the plugin keeps the time from the `retry-after` header in `/tmp/claude_usage_awareness/<key>/api_retry_until`. Until that time, the plugin does not call the API for that config dir.
 
 If a request fails, the plugin uses the last cache and does not stop the session.
 

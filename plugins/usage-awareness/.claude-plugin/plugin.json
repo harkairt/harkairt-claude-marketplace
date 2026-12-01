@@ -1,5 +1,5 @@
 {
   "name": "usage-awareness",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Tells Claude when the plan usage (5-hour and 7-day limits) gets to a threshold and adds your rules for that level. A mod writes the usage cache from the session; the usage API is the fallback."
 }

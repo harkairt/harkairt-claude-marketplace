@@ -3,7 +3,15 @@ set -uo pipefail
 set +x
 
 PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-STATE_DIR="${USAGE_AWARENESS_STATE_DIR:-/tmp/claude_usage_awareness}"
+CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+KEY="$(printf '%s' "$CONFIG_DIR" | shasum -a 256 | cut -c1-8)"
+[[ "$KEY" =~ ^[0-9a-f]{8}$ ]] || exit 1
+STATE_DIR="${USAGE_AWARENESS_STATE_DIR:-/tmp/claude_usage_awareness}/$KEY"
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+  KEYCHAIN_SERVICE="Claude Code-credentials-$KEY"
+else
+  KEYCHAIN_SERVICE="Claude Code-credentials"
+fi
 URL="${USAGE_AWARENESS_URL:-https://api.anthropic.com/api/oauth/usage}"
 CACHE="$STATE_DIR/usage.json"
 LOCK="$STATE_DIR/fetch.lock"
@@ -41,10 +49,9 @@ fi
 [ $((now - $(epoch_in "$ATTEMPT"))) -lt "$FETCH_INTERVAL_SECONDS" ] && { print_cache; exit; }
 
 token() {
-  if [ -n "${USAGE_AWARENESS_TOKEN:-}" ]; then printf '%s' "$USAGE_AWARENESS_TOKEN"; return; fi
   local t
-  t="$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)"
-  [ -n "$t" ] || t="$(jq -r '.claudeAiOauth.accessToken // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" 2>/dev/null)"
+  t="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)"
+  [ -n "$t" ] || t="$(jq -r '.claudeAiOauth.accessToken // empty' "$CONFIG_DIR/.credentials.json" 2>/dev/null)"
   printf '%s' "$t"
 }
 

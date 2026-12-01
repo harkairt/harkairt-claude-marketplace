@@ -17,13 +17,24 @@ function readings(rateLimits: readonly SessionRateLimit[]): Partial<Record<(type
   return found
 }
 
+async function configKey($: EngineInterface): Promise<string> {
+  const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(configDir))
+
+  return [...new Uint8Array(digest)]
+    .slice(0, 4)
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 async function writeCache($: EngineInterface, rateLimits: readonly SessionRateLimit[]) {
   const found = readings(rateLimits)
   if (Object.keys(found).length === 0) {
     return
   }
 
-  const dir = (await $.env.get('USAGE_AWARENESS_STATE_DIR')) || DEFAULT_STATE_DIR
+  const base = (await $.env.get('USAGE_AWARENESS_STATE_DIR')) || DEFAULT_STATE_DIR
+  const dir = `${base}/${await configKey($)}`
   const now = await $.clock.now()
   const cache = { fetched_at: Math.floor(now / 1000), source: 'mod', ...found }
   const tmp = `${dir}/.usage.mod.${now}.${Math.random().toString(36).slice(2)}`
