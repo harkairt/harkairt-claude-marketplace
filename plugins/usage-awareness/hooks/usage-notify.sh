@@ -28,7 +28,7 @@ if [ ! -d "$RULES_DIR" ]; then
 fi
 [ -d "$RULES_DIR" ] || exit 0
 
-usage="$("$PLUGIN_ROOT/bin/plan-usage.sh" 2>/dev/null)" || exit 0
+usage="$(jq -e 'select(type == "object")' "$STATE_DIR/sessions/$session_id.usage.json" 2>/dev/null)" || exit 0
 
 limit_key() { case "$1" in 5h) echo five_hour ;; 7d) echo seven_day ;; esac; }
 limit_name() { case "$1" in 5h) echo "5-hour" ;; 7d) echo "7-day" ;; esac; }

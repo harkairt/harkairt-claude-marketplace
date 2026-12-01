@@ -2,81 +2,118 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On, ProcessRunResult, SessionRateLimit } from 'claude-code'
 
 const NOW = Date.UTC(2026, 11, 1, 12, 0, 0)
-// The same pairs are in test.sh: each key is the first 8 hex digits of `printf '%s' <dir> | shasum -a 256`.
-const KEY_OF_DEFAULT = '0bd83d07'
-const SPARE = '/Users/me/.claude-spares/spare-GOEi6B'
-const KEY_OF_SPARE = 'ad34627b'
-const HOME = { HOME: '/Users/me' }
-const CACHE = `/tmp/claude_usage_awareness/${KEY_OF_DEFAULT}/usage.json`
+const SESSION = '0b6f6c1e-5a43-4d1e-9a51-2b0c0d7e9f10'
+const FILE = `/tmp/claude_usage_awareness/sessions/${SESSION}.usage.json`
 const FIVE = { kind: 'five_hour', percentUsed: 41.5, resetsAt: '2026-12-01T15:00:00Z' }
 const SEVEN = { kind: 'seven_day', percentUsed: 23, resetsAt: '2026-12-05T07:00:00Z' }
+const STEP = { turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1 }
 
-type Disk = { files: Map<string, string> }
+type World = { files: Map<string, string>; rateLimits: SessionRateLimit[] }
 
 function ran(exitCode: number): ProcessRunResult {
   return { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 }
 
-function seat(on: On, rateLimits: SessionRateLimit[], env: Record<string, string> = {}): Disk {
-  const disk: Disk = { files: new Map() }
+function seat(on: On, rateLimits: SessionRateLimit[], env: Record<string, string> = {}): World {
+  const world: World = { files: new Map(), rateLimits }
   mock.env(on, env)
   mock.clock(on, { now: NOW })
+  on('session.id', () => ({ value: SESSION }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.measure', ($, e) => ({ changed: e.changed }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null }
+  })
   on('session.usage', () => ({
-    value: { startedAt: 0, context: { window: 200_000 }, rateLimits },
+    value: { startedAt: 0, context: { window: 200_000 }, rateLimits: world.rateLimits },
   }))
   on('fs.write', ($, e) => {
-    disk.files.set(e.path, e.text)
+    world.files.set(e.path, e.text)
 
     return { value: undefined }
   })
   on('process.run', ($, e) => {
     const [cmd, , from, to] = e.argv
-    const text = from === undefined ? undefined : disk.files.get(from)
+    if (cmd === 'rm' && from !== undefined) {
+      world.files.delete(from)
+
+      return { value: ran(0) }
+    }
+    const text = from === undefined ? undefined : world.files.get(from)
     if (cmd !== 'mv' || to === undefined || text === undefined) {
       return { value: ran(1) }
     }
-    disk.files.delete(from as string)
-    disk.files.set(to, text)
+    world.files.delete(from as string)
+    world.files.set(to, text)
 
     return { value: ran(0) }
   })
 
-  return disk
+  return world
 }
 
-test('writes both limits to the cache of the default config dir at session start', async ($, on) => {
-  const disk = seat(on, [FIVE, SEVEN], HOME)
-  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+async function drain(stream: AsyncIterable<unknown>) {
+  for await (const chunk of stream) {
+    void chunk
+  }
+}
 
-  expect(JSON.parse(disk.files.get(CACHE) ?? 'null')).toEqual({
+const start = { cwd: '/w', surface: 'terminal', isInteractive: true } as const
+
+test('writes both limits to the file of its own session at session start', async ($, on) => {
+  const world = seat(on, [FIVE, SEVEN])
+  await $.session.start(start)
+
+  expect(JSON.parse(world.files.get(FILE) ?? 'null')).toEqual({
     fetched_at: NOW / 1000,
     source: 'mod',
     five_hour: { utilization: 41.5, resets_at: '2026-12-01T15:00:00Z' },
     seven_day: { utilization: 23, resets_at: '2026-12-05T07:00:00Z' },
   })
-  expect([...disk.files.keys()]).toEqual([CACHE])
+  expect([...world.files.keys()]).toEqual([FILE])
 })
 
-test('writes again after each measurement, to the cache of its own config dir', async ($, on) => {
-  const disk = seat(on, [], { ...HOME, USAGE_AWARENESS_STATE_DIR: '/s', CLAUDE_CONFIG_DIR: SPARE })
-  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
-  expect(disk.files.size).toBe(0)
+test('writes again after each measurement', async ($, on) => {
+  const world = seat(on, [], { USAGE_AWARENESS_STATE_DIR: '/s' })
+  await $.session.start(start)
+  expect(world.files.size).toBe(0)
 
   await $.session.measure({ context: { window: 200_000 }, rateLimits: [SEVEN], changed: ['context'] })
 
-  expect(JSON.parse(disk.files.get(`/s/${KEY_OF_SPARE}/usage.json`) ?? 'null')).toEqual({
+  expect(JSON.parse(world.files.get(`/s/sessions/${SESSION}.usage.json`) ?? 'null')).toEqual({
     fetched_at: NOW / 1000,
     source: 'mod',
     seven_day: { utilization: 23, resets_at: '2026-12-05T07:00:00Z' },
   })
 })
 
+test('writes after each model response of the main loop, before its tools run', async ($, on) => {
+  const world = seat(on, [])
+  await $.session.start(start)
+  world.rateLimits = [FIVE]
+
+  await drain($.turn.step({ ...STEP, agentId: 'a1' }))
+  expect(world.files.size).toBe(0)
+
+  await drain($.turn.step(STEP))
+  expect(JSON.parse(world.files.get(FILE) ?? 'null')?.five_hour?.utilization).toBe(41.5)
+})
+
 test('skips the write when there is no 5-hour or 7-day reading', async ($, on) => {
-  const disk = seat(on, [{ kind: 'spend_limit', percentUsed: 50 }], HOME)
-  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  const world = seat(on, [{ kind: 'spend_limit', percentUsed: 50 }])
+  await $.session.start(start)
   await $.session.measure({ context: { window: 200_000 }, rateLimits: [], changed: ['context'] })
 
-  expect(disk.files.size).toBe(0)
+  expect(world.files.size).toBe(0)
+})
+
+test('deletes the file of the session when the session ends', async ($, on) => {
+  const world = seat(on, [FIVE])
+  await $.session.start(start)
+  expect(world.files.has(FILE)).toBe(true)
+
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION, resume: { id: SESSION } } as never)
+
+  expect(world.files.size).toBe(0)
 })

@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.30",
+  "version": "1.0.31",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -43,7 +43,7 @@
     {
       "name": "usage-awareness",
       "source": "./plugins/usage-awareness",
-      "description": "A plugin that tells Claude when the plan usage (5-hour and 7-day limits) gets to a threshold, and adds your rules for that level from <plugin data folder>/rules/<5h|7d>_<threshold>.md, such as 5h_80.md. A mod writes the usage numbers from the Claude Code session (terminal and desktop app Code tab); the usage API is only the fallback, called a maximum of 1 time in 5 minutes, and never during a 429 retry-after period."
+      "description": "A plugin that tells Claude when the plan usage (5-hour and 7-day limits) gets to a threshold, and adds your rules for that level from <plugin data folder>/rules/<5h|7d>_<threshold>.md, such as 5h_80.md. A mod writes the usage numbers of each session to its own file (terminal and desktop app Code tab), so each session sees only its own account; no API call, no token."
     },
     {
       "name": "playground",

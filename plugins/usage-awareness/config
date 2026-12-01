@@ -1,2 +1,0 @@
-MOD_FRESH_SECONDS=600        # use the cache that the mod wrote, with no API call, while it is younger than this
-FETCH_INTERVAL_SECONDS=300   # when the mod cache is old: call the usage API a maximum of 1 time in this period
