@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.27",
+  "version": "1.0.28",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -39,6 +39,11 @@
       "name": "context-awareness",
       "source": "./plugins/context-awareness",
       "description": "A plugin that tells Claude how full its context window is, so it does not start work it cannot finish."
+    },
+    {
+      "name": "usage-awareness",
+      "source": "./plugins/usage-awareness",
+      "description": "A plugin that tells Claude when the plan usage (5-hour and 7-day limits) gets to a threshold, and adds your rules for that level from <plugin data folder>/rules/<5h|7d>_<threshold>.md, such as 5h_80.md."
     },
     {
       "name": "playground",

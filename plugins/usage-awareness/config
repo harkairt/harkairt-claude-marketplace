@@ -1,0 +1,1 @@
+FETCH_INTERVAL_SECONDS=120   # fetch the plan usage again only when the cache is older than this
