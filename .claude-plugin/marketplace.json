@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.31",
+  "version": "1.0.32",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -13,7 +13,7 @@
     {
       "name": "general",
       "source": "./plugins/general",
-      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /jira-watch, /open-pr-review."
+      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /jira-watch, /open-pr-review, /interview."
     },
     {
       "name": "caffeinate-claude",

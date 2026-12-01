@@ -1,0 +1,1776 @@
+<title>Release plan for the CLI</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@300;400&family=Spectral:ital,wght@0,200;0,300;0,400;1,300;1,400&display=swap">
+<style>
+:root {
+  --serif: "Spectral", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: "Albert Sans", "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --page-w: 1080px;
+  --page-left: max(16px, env(safe-area-inset-left, 0px));
+  --page-right: max(16px, env(safe-area-inset-right, 0px));
+  --context-fr: 45fr;
+  --question-fr: 55fr;
+  --panes: minmax(0, var(--context-fr)) minmax(0, var(--question-fr));
+  --fs-context-base: 1.1;
+  --fs-question-base: .85;
+  --fs-options-base: .85;
+  --fs-context: 1;
+  --fs-question: 1;
+  --fs-options: 1;
+  --fs-note: 1;
+  --col-gap: 4rem;
+  --key-w: 2.75rem;
+  --hit: 44px;
+  --mark-h: 32px;
+  --sw-w: 32px;
+  --bar-h: 80px;
+
+  color-scheme: light;
+  --bg: #FFFFFF;
+  --bar: #FFFFFF;
+  --fg: #111111;
+  --muted: #6B6B6B;
+  --line: rgba(17, 17, 17, .14);
+  --line-strong: rgba(17, 17, 17, .46);
+  --accent: #111111;
+  --sel: rgba(17, 17, 17, .12);
+  --focus: #111111;
+  --sw-ink: #111111;
+  --sw-coffee: #6F4E37;
+  --sw-lilac: #8A7BC4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-look]) {
+    color-scheme: dark;
+    --bg: #0E0E0E;
+    --bar: #0E0E0E;
+    --fg: #EDEDED;
+    --muted: #9A9A9A;
+    --line: rgba(237, 237, 237, .16);
+    --line-strong: rgba(237, 237, 237, .42);
+    --accent: #EDEDED;
+    --sel: rgba(237, 237, 237, .2);
+    --focus: #EDEDED;
+    --sw-ink: #EDEDED;
+    --sw-coffee: #C8A27E;
+    --sw-lilac: #B7AAE8;
+  }
+  :root[data-palette="coffee"]:not([data-theme="light"]):not([data-look]) {
+    color-scheme: dark;
+    --bg: #16110D;
+    --bar: #16110D;
+    --fg: #EFE6DD;
+    --muted: #B39C88;
+    --line: rgba(239, 230, 221, .16);
+    --line-strong: rgba(239, 230, 221, .42);
+    --accent: #C8A27E;
+    --sel: rgba(200, 162, 126, .28);
+    --focus: #EFE6DD;
+  }
+  :root[data-palette="lilac"]:not([data-theme="light"]):not([data-look]) {
+    color-scheme: dark;
+    --bg: #121019;
+    --bar: #121019;
+    --fg: #ECE8F6;
+    --muted: #A9A2BE;
+    --line: rgba(236, 232, 246, .16);
+    --line-strong: rgba(236, 232, 246, .42);
+    --accent: #B7AAE8;
+    --sel: rgba(183, 170, 232, .28);
+    --focus: #ECE8F6;
+  }
+}
+
+:root[data-theme="dark"]:not([data-look]),
+:root[data-look="dark"] {
+  color-scheme: dark;
+  --bg: #0E0E0E;
+  --bar: #0E0E0E;
+  --fg: #EDEDED;
+  --muted: #9A9A9A;
+  --line: rgba(237, 237, 237, .16);
+  --line-strong: rgba(237, 237, 237, .42);
+  --accent: #EDEDED;
+  --sel: rgba(237, 237, 237, .2);
+  --focus: #EDEDED;
+  --sw-ink: #EDEDED;
+  --sw-coffee: #C8A27E;
+  --sw-lilac: #B7AAE8;
+}
+
+:root[data-palette="coffee"] {
+  color-scheme: light;
+  --bg: #FBF8F5;
+  --bar: #FBF8F5;
+  --fg: #2B1D14;
+  --muted: #7A6352;
+  --line: rgba(43, 29, 20, .18);
+  --line-strong: rgba(43, 29, 20, .52);
+  --accent: #6F4E37;
+  --sel: rgba(111, 78, 55, .18);
+  --focus: #2B1D14;
+}
+:root[data-palette="lilac"] {
+  color-scheme: light;
+  --bg: #FBFAFE;
+  --bar: #FBFAFE;
+  --fg: #1F1A2B;
+  --muted: #6E6880;
+  --line: rgba(31, 26, 43, .16);
+  --line-strong: rgba(31, 26, 43, .5);
+  --accent: #8A7BC4;
+  --sel: rgba(138, 123, 196, .22);
+  --focus: #1F1A2B;
+}
+:root[data-palette="coffee"][data-theme="dark"]:not([data-look]),
+:root[data-look="dark"][data-palette="coffee"] {
+  color-scheme: dark;
+  --bg: #16110D;
+  --bar: #16110D;
+  --fg: #EFE6DD;
+  --muted: #B39C88;
+  --line: rgba(239, 230, 221, .16);
+  --line-strong: rgba(239, 230, 221, .42);
+  --accent: #C8A27E;
+  --sel: rgba(200, 162, 126, .28);
+  --focus: #EFE6DD;
+}
+:root[data-palette="lilac"][data-theme="dark"]:not([data-look]),
+:root[data-look="dark"][data-palette="lilac"] {
+  color-scheme: dark;
+  --bg: #121019;
+  --bar: #121019;
+  --fg: #ECE8F6;
+  --muted: #A9A2BE;
+  --line: rgba(236, 232, 246, .16);
+  --line-strong: rgba(236, 232, 246, .42);
+  --accent: #B7AAE8;
+  --sel: rgba(183, 170, 232, .28);
+  --focus: #ECE8F6;
+}
+
+@media (pointer: coarse) {
+  :root { --mark-h: 44px; --sw-w: 44px; }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scrollbar-color: var(--line-strong) var(--bg);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--serif);
+  font-weight: 300;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  caret-color: var(--accent);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  z-index: 10;
+  background: var(--bar);
+}
+
+::selection { background: var(--sel); color: var(--fg); }
+
+button, textarea { font: inherit; color: inherit; }
+
+a {
+  color: inherit;
+  text-decoration: underline 1px var(--line-strong);
+  text-underline-offset: .2em;
+  transition: text-decoration-color .16s ease;
+}
+a:hover { text-decoration-color: currentColor; }
+
+a:focus-visible,
+button:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.page {
+  min-height: 100vh;
+  padding-left: var(--page-left);
+  padding-right: var(--page-right);
+  padding-block: 0 6rem;
+}
+
+.wrap {
+  max-width: min(var(--page-w), 100%);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.bar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 5;
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--sans);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.bar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.bar-title {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  padding-top: .75rem;
+  font: 400 .8125rem/1.3 var(--sans);
+  letter-spacing: .01em;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-tools {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.modes { display: flex; margin-left: -.5rem; }
+
+.mode-btn {
+  min-width: var(--hit);
+  min-height: var(--hit);
+  padding: 0 .5rem;
+  border: 0;
+  background: none;
+  font: 400 .8125rem/1 var(--sans);
+  letter-spacing: .01em;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline 1px transparent;
+  text-underline-offset: .45em;
+  transition: color .16s ease, text-decoration-color .16s ease;
+}
+.mode-btn:hover { color: var(--fg); }
+.mode-btn[aria-pressed="true"] { color: var(--fg); text-decoration-color: var(--accent); }
+
+.palette-tools, .swatches { display: flex; align-items: center; }
+
+.sw, .look-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--sw-w);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.look-btn { flex: none; width: var(--hit); color: var(--muted); }
+.look-btn:hover, #view-btn[aria-expanded="true"] { color: var(--fg); }
+.sw::before,
+.sw::after {
+  content: "";
+  grid-area: 1 / 1;
+  border-radius: 50%;
+}
+.sw::before { width: 10px; height: 10px; background: var(--swatch); }
+.sw::after {
+  width: 20px;
+  height: 20px;
+  border: 1px solid transparent;
+  transition: border-color .16s ease;
+}
+.sw:hover::after { border-color: var(--line-strong); }
+.sw[aria-pressed="true"]::after { border-color: var(--fg); }
+.sw:focus-visible, .look-btn:focus-visible { outline-offset: -6px; }
+#palette-ink { --swatch: var(--sw-ink); }
+#palette-coffee { --swatch: var(--sw-coffee); }
+#palette-lilac { --swatch: var(--sw-lilac); }
+
+.bar-progress {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  min-height: var(--mark-h);
+}
+
+.bar-count {
+  flex: 0 0 auto;
+  padding-right: 1rem;
+  font: 400 .75rem/1 var(--sans);
+  letter-spacing: .02em;
+  color: var(--muted);
+  font-variant-numeric: lining-nums tabular-nums;
+  white-space: nowrap;
+}
+.count-word { display: none; }
+
+.marks { flex: 1 1 auto; display: flex; min-width: 0; }
+
+.mark {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--mark-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.mark::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: calc(50% - 1px);
+  height: 1px;
+  background: var(--line-strong);
+  opacity: .55;
+  transition: height .2s ease, background-color .2s ease, opacity .2s ease;
+}
+.mark:hover::before { opacity: 1; }
+.mark.is-current::before { height: 4px; background: var(--fg); opacity: 1; }
+.mark.is-done::before { background: var(--accent); opacity: 1; }
+.mark:focus-visible { outline-offset: -3px; }
+
+#view-panel {
+  position: fixed;
+  --view-right: max(var(--page-right), (100% - var(--page-w) + var(--page-right) - var(--page-left)) / 2);
+  inset: calc(env(safe-area-inset-top, 0px) + var(--bar-h)) var(--view-drag-right, var(--view-right)) auto auto;
+  width: 20rem;
+  max-height: calc(100dvh - var(--bar-h) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  padding: 1rem 1rem .5rem;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 .8125rem/1.35 var(--sans);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.view-title {
+  margin: 0 0 .625rem;
+  font: 400 1.125rem/1.25 var(--sans);
+}
+
+.view-line, .view-ends {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.view-range + .view-range { margin-top: .75rem; }
+.view-value, .view-ends, .view-hint { color: var(--muted); }
+.view-ends, .view-hint { font-size: .75rem; }
+.view-ends { margin-top: -.25rem; }
+.view-hint { margin: .5rem 0 0; }
+
+#view-panel input[type="range"] {
+  display: block;
+  width: 100%;
+  height: var(--hit);
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+#view-panel input[type="range"]:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -2px;
+}
+#view-panel input[type="range"]::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--line-strong);
+}
+#view-panel input[type="range"]::-moz-range-track {
+  height: 1px;
+  background: var(--line-strong);
+}
+#view-panel input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -6.5px;
+  border: 1px solid var(--fg);
+  border-radius: 50%;
+  background: var(--bg);
+}
+#view-panel input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--fg);
+  border-radius: 50%;
+  background: var(--bg);
+}
+#view-panel input[type="range"]:active::-webkit-slider-thumb { background: var(--fg); }
+#view-panel input[type="range"]:active::-moz-range-thumb { background: var(--fg); }
+
+.view-sizes {
+  min-width: 0;
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+.view-sizes legend { padding: 0; }
+.view-size {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--hit) 3.25rem var(--hit);
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.view-size .view-value { text-align: center; }
+.view-size .btn {
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  font-size: .8125rem;
+}
+.view-size .btn span { font-size: 1.0625rem; }
+.view-size .btn:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: .6;
+  text-decoration-color: transparent;
+}
+.view-size .btn:focus-visible { outline-offset: -2px; }
+.view-reset { margin-top: .25rem; font-size: .8125rem; }
+
+@media (width < 600px) {
+  #view-panel {
+    inset-inline: 0;
+    width: auto;
+    padding-left: var(--page-left);
+    padding-right: var(--page-right);
+  }
+}
+
+@media (width < 380px) {
+  .bar-tools {
+    margin-left: calc(0px - min(.5rem, var(--page-left) - env(safe-area-inset-left, 0px)));
+    margin-right: calc(0px - min(.5rem, var(--page-right) - env(safe-area-inset-right, 0px)));
+  }
+  .mode-btn { padding-inline: .25rem; }
+}
+
+@media (min-width: 600px) {
+  .bar-title { flex: 1 1 0; padding-top: 0; }
+  .bar-tools { flex: 0 0 auto; }
+  .count-word { display: inline; }
+}
+
+@container (min-width: 760px) {
+  .bar-progress { display: grid; grid-template-columns: var(--panes); column-gap: var(--col-gap); }
+  .bar-count { padding-right: 0; }
+  .view-hint { display: none; }
+}
+
+.head { padding-block: 2.75rem .25rem; }
+.head[hidden] { display: none; }
+.head-intro {
+  max-width: 34em;
+  font-size: 1.1875rem;
+  line-height: 1.55;
+  color: var(--fg);
+  text-wrap: pretty;
+}
+.head-intro p,
+.head-intro blockquote { margin: 0 0 .75em; }
+.head-intro > :last-child { margin-bottom: 0; }
+
+.stage[data-mode="pager"] { display: grid; }
+.stage[data-mode="pager"] > * { grid-area: 1 / 1; min-width: 0; }
+.stage .is-leaving { pointer-events: none; }
+
+.q {
+  padding-block: 2.75rem 3rem;
+  scroll-margin-top: calc(var(--bar-h) + .5rem);
+}
+.stage[data-mode="list"] .q { border-top: 1px solid var(--line); }
+
+.q-margin { margin-bottom: 1.75rem; }
+
+.q-num {
+  display: block;
+  font: 200 2.5rem/1 var(--serif);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  letter-spacing: -.01em;
+  color: var(--muted);
+}
+
+.q-context {
+  max-width: 34em;
+  margin-top: .875rem;
+  padding-top: .875rem;
+  border-top: 1px solid var(--line);
+  font: 300 calc(.9375rem * var(--fs-context-base) * var(--fs-context))/1.6 var(--serif);
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.q-num + .q-context { margin-top: 1rem; }
+.q-context:first-child { margin-top: 0; }
+.q-context p,
+.q-context ul,
+.q-context ol,
+.q-context blockquote,
+.q-context pre,
+.q-context .md-table { margin: 0 0 .75em; }
+.q-context > :last-child,
+.q-context blockquote > :last-child { margin-bottom: 0; }
+.q-context :is(h3, h4, h5) {
+  margin: 0 0 .5em;
+  font: normal 400 .9em/1.35 var(--sans);
+  color: var(--fg);
+}
+.q-context h4 { font-size: .84em; }
+.q-context h5 { font-size: .78em; }
+.md-table { overflow-x: auto; scrollbar-width: thin; }
+.q-context table {
+  width: 100%;
+  border-collapse: collapse;
+  font: normal 400 .86em/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.q-context :is(th, td) {
+  padding: .38em .7em;
+  text-align: left;
+  white-space: nowrap;
+}
+.q-context :is(th, td):first-child { padding-left: 0; }
+.q-context :is(th, td):last-child { padding-right: 0; }
+.q-context th { color: var(--fg); font-weight: 400; }
+.q-context tbody tr { border-top: 1px solid var(--line); }
+.q-context strong { font-weight: 400; color: var(--fg); }
+.q-context ul { list-style: none; padding-left: .9em; }
+.q-context ul li { position: relative; }
+.q-context ul li::before {
+  content: "\2013";
+  position: absolute;
+  left: -.9em;
+  color: var(--line-strong);
+}
+.q-context ol { padding-left: 1.25em; }
+.q-context code,
+.q-title code,
+.opt code,
+.sum-a code {
+  font-family: var(--mono);
+  font-size: .8em;
+  font-style: normal;
+  font-variant-numeric: normal;
+}
+.q-context code { color: var(--fg); }
+.q-context pre {
+  overflow-x: auto;
+  padding: .55rem .7rem;
+  border: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.q-context pre code { font-size: calc(.75rem * var(--fs-context-base) * var(--fs-context)); line-height: 1.55; white-space: pre; }
+
+.q-context, .q-main { overflow-wrap: anywhere; }
+.q-main { min-width: 0; }
+
+.q-set { min-width: 0; margin: 0; padding: 0; border: 0; }
+.q-legend { float: left; width: 100%; margin: 0; padding: 0; }
+.q-legend + * { clear: left; }
+
+.q-title {
+  max-width: 22em;
+  margin: 0;
+  font: 200 calc(clamp(1.625rem, 1.15rem + 1.9vw, 2.1rem) * var(--fs-question-base) * var(--fs-question))/1.2 var(--serif);
+  letter-spacing: -.012em;
+  color: var(--fg);
+  text-wrap: balance;
+}
+.q-title:focus { outline: none; }
+.q-title em { font-style: italic; }
+
+.q-hint {
+  margin: 0;
+  padding-top: .625rem;
+  font: 400 .75rem/1.3 var(--sans);
+  letter-spacing: .02em;
+  color: var(--muted);
+}
+
+.opts { list-style: none; margin: 0; padding: 1.5rem 0 0; }
+.q-hint + .opts { padding-top: 1.125rem; }
+
+.opt { position: relative; }
+.opt input {
+  position: absolute;
+  top: 1rem;
+  left: .75rem;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.opt label {
+  display: grid;
+  grid-template-columns: var(--key-w) minmax(0, 1fr);
+  align-items: first baseline;
+  min-height: var(--hit);
+  padding-block: .5rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.opt-key {
+  display: inline-grid;
+  place-items: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  font: 300 1.0625rem/1 var(--serif);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  color: var(--muted);
+  transition: border-color .18s ease, color .18s ease;
+}
+
+.opt-label {
+  font-size: calc(1.1875rem * var(--fs-options-base) * var(--fs-options));
+  line-height: 1.4;
+  color: var(--fg);
+  text-decoration: underline 1px transparent;
+  text-underline-offset: .24em;
+  transition: text-decoration-color .18s ease;
+}
+.opt-detail {
+  display: block;
+  margin-top: .125rem;
+  font-style: italic;
+  font-size: calc(1rem * var(--fs-options-base) * var(--fs-options));
+  line-height: 1.5;
+  color: var(--muted);
+}
+.opt-detail em { font-style: normal; }
+
+.opt.is-recommended .opt-key { border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+.opt label:hover .opt-key { border-color: var(--line-strong); color: var(--fg); }
+.opt input:checked + label .opt-key { border-color: var(--accent); color: var(--fg); }
+.opt input:checked + label .opt-label { text-decoration-color: var(--accent); }
+.opt input:focus-visible + label { outline: 1px solid var(--focus); outline-offset: 2px; }
+
+.note { margin-top: 2rem; }
+.note label {
+  display: block;
+  font: 400 .75rem/1.3 var(--sans);
+  letter-spacing: .02em;
+  color: var(--muted);
+}
+.note-input {
+  display: block;
+  width: 100%;
+  min-height: var(--hit);
+  margin-top: .25rem;
+  padding: .375rem 0 .5rem;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 300 calc(1.125rem * var(--fs-note))/1.5 var(--serif);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: border-color .16s ease;
+}
+.note-input::placeholder { color: var(--muted); opacity: 1; font-style: italic; }
+.note-input:focus {
+  outline: none;
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: calc(.5rem - 1px);
+}
+
+.ctrl {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 2.25rem;
+}
+.btn {
+  min-width: var(--hit);
+  min-height: var(--hit);
+  padding: 0 .125rem;
+  border: 0;
+  background: none;
+  font: 400 .9375rem/1 var(--sans);
+  letter-spacing: .01em;
+  color: var(--fg);
+  cursor: pointer;
+  text-decoration: underline 1px var(--line-strong);
+  text-underline-offset: .45em;
+  transition: color .16s ease, text-decoration-color .16s ease;
+}
+.btn:hover { text-decoration-color: currentColor; }
+.btn-back { color: var(--muted); }
+.btn-back:hover { color: var(--fg); }
+.btn-primary { margin-left: auto; text-decoration-color: var(--accent); }
+
+.kbd-hint {
+  margin: .25rem 0 0;
+  text-align: right;
+  font: 400 .6875rem/1.4 var(--sans);
+  letter-spacing: .02em;
+  color: var(--muted);
+}
+@media (hover: none), (pointer: coarse) {
+  .kbd-hint { display: none; }
+}
+
+.sum { list-style: none; margin: 1.5rem 0 0; padding: 0; }
+.sum-item {
+  display: grid;
+  grid-template-columns: var(--key-w) minmax(0, 1fr);
+  align-items: first baseline;
+  padding-block: .875rem;
+  border-top: 1px solid var(--line);
+}
+.sum-item:first-child { border-top: 0; padding-top: 0; }
+.sum-n {
+  font: 300 1.0625rem/1 var(--serif);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  color: var(--muted);
+}
+.sum-body { min-width: 0; }
+.sum-q {
+  display: block;
+  width: 100%;
+  margin-block: -.65rem 0;
+  padding: .65rem 0 .25rem;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: 300 1rem/1.45 var(--serif);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color .16s ease;
+}
+.sum-q:hover { color: var(--fg); }
+.sum-a {
+  margin: 0;
+  font-size: calc(1.1875rem * var(--fs-options-base) * var(--fs-options));
+  line-height: 1.4;
+  color: var(--fg);
+}
+.sum-note {
+  margin: .25rem 0 0;
+  font-size: calc(1.0625rem * var(--fs-options-base) * var(--fs-options));
+  font-style: italic;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.sum-note-l {
+  display: block;
+  margin: .375rem 0 .125rem;
+  font: normal 400 .6875rem/1 var(--sans);
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+.sum-skip {
+  display: flex;
+  font-size: calc(1.0625rem * var(--fs-options-base) * var(--fs-options));
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+  margin: 0;
+  font-style: italic;
+  color: var(--muted);
+}
+.link {
+  min-height: var(--hit);
+  margin-block: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: normal 400 .8125rem/1 var(--sans);
+  letter-spacing: .01em;
+  color: var(--fg);
+  cursor: pointer;
+  text-decoration: underline 1px var(--line-strong);
+  text-underline-offset: .45em;
+}
+.link:hover { text-decoration-color: currentColor; }
+
+.copy-fallback { margin-top: 1rem; }
+.copy-fallback p {
+  margin: 0 0 .5rem;
+  font: 400 .75rem/1.3 var(--sans);
+  color: var(--muted);
+}
+.copy-fallback textarea {
+  display: block;
+  width: 100%;
+  min-height: 14rem;
+  padding: .75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: .8125rem/1.55 var(--mono);
+  resize: vertical;
+}
+.copy-fallback textarea:focus { outline: 1px solid var(--focus); outline-offset: 2px; }
+
+.notice {
+  max-width: 34em;
+  padding-block: 3rem;
+  font-style: italic;
+  color: var(--muted);
+}
+
+@container (min-width: 760px) {
+  .head,
+  .q {
+    display: grid;
+    grid-template-columns: var(--panes);
+    column-gap: var(--col-gap);
+    align-items: start;
+  }
+  .head-intro { grid-column: 2; }
+  .q-margin { margin-bottom: 0; }
+  .q-num { font-size: 3.5rem; margin-top: -.45rem; }
+  .opts,
+  .sum { margin-left: calc(-1 * var(--key-w)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; }
+}
+</style>
+<script>
+(function () {
+  const root = document.documentElement;
+  let look = 'light';
+  let palette = 'coffee';
+  try {
+    if (localStorage.getItem('interview:look') === 'dark') look = 'dark';
+  } catch {}
+  try {
+    const savedPalette = JSON.parse(localStorage.getItem('interview:prefs') || 'null')?.palette;
+    if (savedPalette === 'ink' || savedPalette === 'coffee' || savedPalette === 'lilac') palette = savedPalette;
+  } catch {}
+  root.setAttribute('data-look', look);
+  root.setAttribute('data-palette', palette);
+  try {
+    const view = JSON.parse(localStorage.getItem('interview:view') || 'null');
+    if (view && typeof view === 'object' && !Array.isArray(view)) {
+      const snap = (value, min, max, step, fallback) => Number.isFinite(value)
+        ? min + Math.round((Math.max(min, Math.min(max, value)) - min) / step) * step
+        : fallback;
+      const style = root.style;
+      const width = snap(view.width, 600, 1560, 40, 1080);
+      const ratio = snap(view.ratio, 20, 70, 5, 45);
+      style.setProperty('--page-w', width + 'px');
+      style.setProperty('--context-fr', ratio + 'fr');
+      style.setProperty('--question-fr', (100 - ratio) + 'fr');
+      const steps = [70, 80, 90, 100, 110, 120, 130];
+      ['context', 'question', 'options', 'note'].forEach((key) => {
+        if (!Number.isFinite(view[key])) return;
+        const value = Math.max(steps[0], Math.min(steps[steps.length - 1], view[key]));
+        const size = steps.reduce((nearest, step) => Math.abs(value - step) < Math.abs(value - nearest) ? step : nearest);
+        style.setProperty('--fs-' + key, size / 100);
+      });
+    }
+  } catch {}
+})();
+</script>
+
+<div class="page">
+  <header class="bar" id="bar">
+    <div class="wrap bar-inner">
+      <h1 class="bar-title" id="title">Interview</h1>
+      <div class="bar-tools">
+        <div class="modes" role="group" aria-label="View">
+          <button type="button" class="mode-btn" id="mode-pager" data-mode="pager" aria-pressed="true">One by one</button>
+          <button type="button" class="mode-btn" id="mode-list" data-mode="list" aria-pressed="false">List</button>
+        </div>
+        <div class="palette-tools">
+          <div class="swatches" role="group" aria-label="Palette">
+            <button type="button" class="sw" id="palette-ink" data-palette="ink" aria-label="Ink palette" aria-pressed="false"></button>
+            <button type="button" class="sw" id="palette-coffee" data-palette="coffee" aria-label="Coffee palette" aria-pressed="true"></button>
+            <button type="button" class="sw" id="palette-lilac" data-palette="lilac" aria-label="Lilac palette" aria-pressed="false"></button>
+          </div>
+          <button type="button" class="look-btn" id="look" aria-label="Dark mode" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1"/>
+              <path d="M8 1.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button type="button" class="look-btn" id="view-btn" popovertarget="view-panel" aria-label="View settings" aria-expanded="false" aria-controls="view-panel">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-width="1">
+                <path d="M1 4h3m4 0h7M1 8h7m4 0h3M1 12h2m4 0h8"/>
+                <circle cx="6" cy="4" r="2"/>
+                <circle cx="10" cy="8" r="2"/>
+                <circle cx="5" cy="12" r="2"/>
+              </g>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <section id="view-panel" popover="auto" role="dialog" aria-labelledby="view-title">
+        <h2 class="view-title" id="view-title">View</h2>
+        <div class="view-range">
+          <div class="view-line">
+            <label for="view-width">Width</label>
+            <span class="view-value" id="view-width-value" aria-hidden="true">1080 px</span>
+          </div>
+          <input type="range" id="view-width" min="600" max="1560" step="40" value="1080" autofocus>
+        </div>
+        <div class="view-range">
+          <div class="view-line">
+            <label for="view-ratio">Panes</label>
+            <span class="view-value" id="view-ratio-value" aria-hidden="true">45 : 55</span>
+          </div>
+          <input type="range" id="view-ratio" min="20" max="70" step="5" value="45">
+          <div class="view-ends" aria-hidden="true"><span>Context</span><span>Question</span></div>
+          <p class="view-hint">Shows when the page is wider.</p>
+        </div>
+        <fieldset class="view-sizes">
+          <legend>Text size</legend>
+          <div class="view-size" data-size="context">
+            <span>Context</span>
+            <button type="button" class="btn" aria-label="Decrease context text size">A−</button>
+            <output class="view-value" aria-label="Context text size">100%</output>
+            <button type="button" class="btn" aria-label="Increase context text size"><span>A</span>+</button>
+          </div>
+          <div class="view-size" data-size="question">
+            <span>Question</span>
+            <button type="button" class="btn" aria-label="Decrease question text size">A−</button>
+            <output class="view-value" aria-label="Question text size">100%</output>
+            <button type="button" class="btn" aria-label="Increase question text size"><span>A</span>+</button>
+          </div>
+          <div class="view-size" data-size="options">
+            <span>Options</span>
+            <button type="button" class="btn" aria-label="Decrease options text size">A−</button>
+            <output class="view-value" aria-label="Options text size">100%</output>
+            <button type="button" class="btn" aria-label="Increase options text size"><span>A</span>+</button>
+          </div>
+          <div class="view-size" data-size="note">
+            <span>Your answer</span>
+            <button type="button" class="btn" aria-label="Decrease your answer text size">A−</button>
+            <output class="view-value" aria-label="Your answer text size">100%</output>
+            <button type="button" class="btn" aria-label="Increase your answer text size"><span>A</span>+</button>
+          </div>
+        </fieldset>
+        <button type="button" class="btn view-reset" id="view-reset">Reset view</button>
+      </section>
+      <div class="bar-progress">
+        <span class="bar-count" id="count"></span>
+        <nav class="marks" id="marks" aria-label="Questions"></nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" id="main">
+    <div class="head" id="head" hidden>
+      <div class="head-intro" id="intro"></div>
+    </div>
+    <div class="stage" id="stage" data-mode="pager"></div>
+  </main>
+
+  <p class="sr" id="live" aria-live="polite" aria-atomic="true"></p>
+</div>
+
+<script type="application/json" id="interview-data">
+{
+  "title": "Release plan for the CLI",
+  "intro": "Choose how to release the next version of the command-line tool.",
+  "questions": [
+    {
+      "id": "rollout",
+      "context": "> The **update command** uses a new package source. A *preview* lets us try it with staff accounts first.\n\n### Rollout estimates\n\n| Release path | Rollback time | Reviewers | Access window |\n| --- | ---: | ---: | --- |\n| Staff-only preview | 10 minutes | 1 | Next workday |\n| Full public release | 45 minutes | 2 | Immediately |",
+      "question": "How should we open the release?",
+      "options": [
+        {
+          "id": "preview",
+          "label": "Staff-only preview",
+          "detail": "Limits the effect of a bad update and gives us a day to collect feedback.",
+          "recommended": true
+        },
+        {
+          "id": "public",
+          "label": "Full public release"
+        }
+      ]
+    },
+    {
+      "id": "checks",
+      "context": "The release job can run independent checks before it uploads a build.\n\n- Install on a clean machine.\n- Upgrade from the previous release.\n- Verify the package checksum.",
+      "question": "Which checks should block the upload?",
+      "multiple": true,
+      "options": [
+        {
+          "id": "install",
+          "label": "Clean install"
+        },
+        {
+          "id": "upgrade",
+          "label": "Upgrade test"
+        },
+        {
+          "id": "checksum",
+          "label": "Checksum"
+        }
+      ]
+    },
+    {
+      "id": "version",
+      "context": "The release adds an optional `--quiet` flag. Existing commands keep the same behavior. See [Semantic Versioning](https://semver.org/).",
+      "question": "Which version number should we use?",
+      "options": [
+        {
+          "id": "minor",
+          "label": "Next minor version"
+        },
+        {
+          "id": "patch",
+          "label": "Next patch version"
+        }
+      ]
+    },
+    {
+      "id": "announcement",
+      "context": "The release notes are ready. The announcement will tell users where to find the notes and how to update.",
+      "question": "Where should we send the first announcement?",
+      "options": [
+        {
+          "id": "changelog",
+          "label": "Project changelog"
+        },
+        {
+          "id": "email",
+          "label": "Release mailing list"
+        },
+        {
+          "id": "forum",
+          "label": "Support forum"
+        }
+      ],
+      "notePlaceholder": "Name another channel or suggest a time"
+    }
+  ]
+}
+</script>
+
+<script src="core.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const Core = window.InterviewCore;
+  const root = document.documentElement;
+  const byId = (id) => document.getElementById(id);
+  const bar = byId('bar');
+  const stage = byId('stage');
+  const marksEl = byId('marks');
+  const countEl = byId('count');
+  const live = byId('live');
+  const motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const EASE_IN = 'cubic-bezier(.4, 0, 1, 1)';
+  const EASE_OUT = 'cubic-bezier(.2, .7, .2, 1)';
+  const SHIFT = 10;
+  const PALETTES = ['ink', 'coffee', 'lilac'];
+  const MODES = ['pager', 'list'];
+  const PREFS_KEY = 'interview:prefs';
+  const VIEW_KEY = 'interview:view';
+
+  const reduced = () => Boolean(motionQuery && motionQuery.matches);
+  const idPart = (s) => String(s).replace(/\W/g, (ch) => '~' + ch.charCodeAt(0).toString(16) + '~');
+  const qid = (q) => 'q-' + idPart(q.id);
+  const esc = (s) => {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  };
+
+  function load(key) {
+    try {
+      return JSON.parse(window.localStorage.getItem(key) || 'null');
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function store(key, value) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch (e) {
+      return;
+    }
+  }
+
+  function readData() {
+    try {
+      return JSON.parse(byId('interview-data').textContent);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function showNotice(text) {
+    stage.innerHTML = '<p class="notice">' + esc(text) + '</p>';
+    countEl.textContent = '';
+  }
+
+  const data = readData();
+  if (!Core) return showNotice('The page script core.js did not load.');
+  if (!data || !Array.isArray(data.questions)) return showNotice('The interview data is not valid JSON. Check the interview-data block.');
+
+  const questions = data.questions.filter((q) => q && q.id && Array.isArray(q.options));
+  const n = questions.length;
+  const DRAFT_KEY = 'interview:answers:' + (data.title || '');
+
+  byId('title').textContent = data.title || 'Interview';
+  if (data.intro) {
+    byId('intro').innerHTML = Core.renderMarkdown(data.intro);
+    byId('head').hidden = false;
+  }
+  if (!n) return showNotice('This interview has no questions yet.');
+
+  const prefs = load(PREFS_KEY) || {};
+  const draft = load(DRAFT_KEY) || {};
+
+  function clampIndex(value) {
+    const i = Math.floor(Number(value));
+    return Number.isFinite(i) && i >= 0 ? Math.min(i, n) : 0;
+  }
+
+  function restoreAnswers(saved) {
+    const out = Object.create(null);
+    questions.forEach((q) => {
+      const s = saved && saved[q.id];
+      if (!s) return;
+      const valid = q.options.map((o) => o.id);
+      let picks = (Array.isArray(s.picks) ? s.picks : []).filter((id) => valid.includes(id));
+      if (!q.multiple) picks = picks.slice(0, 1);
+      out[q.id] = { picks, note: typeof s.note === 'string' ? s.note : '' };
+    });
+    return out;
+  }
+
+  const state = {
+    mode: MODES.includes(prefs.mode) ? prefs.mode : 'pager',
+    palette: PALETTES.includes(prefs.palette) ? prefs.palette : 'coffee',
+    index: clampIndex(draft.index),
+    answers: restoreAnswers(draft.answers)
+  };
+
+  const saveDraft = () => store(DRAFT_KEY, { index: state.index, answers: state.answers });
+  const savePrefs = () => store(PREFS_KEY, { mode: state.mode, palette: state.palette });
+  const answerOf = (q) => state.answers[q.id] || (state.answers[q.id] = { picks: [], note: '' });
+  const isAnswered = (q) => {
+    const a = state.answers[q.id];
+    return Boolean(a) && (a.picks.length > 0 || a.note.trim() !== '');
+  };
+  const answeredCount = () => questions.filter(isAnswered).length;
+
+  function announce(text) {
+    live.textContent = '';
+    window.setTimeout(() => { live.textContent = text; }, 30);
+  }
+
+  function setBarHeight() {
+    root.style.setProperty('--bar-h', bar.getBoundingClientRect().height + 'px');
+  }
+
+  function applyPalette() {
+    root.setAttribute('data-palette', state.palette);
+    document.querySelectorAll('.sw').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.palette === state.palette));
+    });
+  }
+
+  function buildMarks() {
+    marksEl.innerHTML = '';
+    questions.forEach((q, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mark';
+      b.id = 'mark-' + idPart(q.id);
+      b.title = (i + 1) + '. ' + Core.plainText(q.question);
+      b.addEventListener('click', () => goTo(i));
+      marksEl.appendChild(b);
+    });
+  }
+
+  function updateProgress() {
+    Array.from(marksEl.children).forEach((b, i) => {
+      const q = questions[i];
+      const done = isAnswered(q);
+      const current = i === state.index;
+      b.classList.toggle('is-done', done);
+      b.classList.toggle('is-current', current);
+      if (current) b.setAttribute('aria-current', 'step');
+      else b.removeAttribute('aria-current');
+      b.setAttribute('aria-label', 'Question ' + (i + 1) + ', ' + (done ? 'answered' : 'not answered') + ': ' + Core.plainText(q.question));
+    });
+    countEl.innerHTML = state.index < n
+      ? '<span class="count-word">Question </span>' + (state.index + 1) + ' of ' + n
+      : 'Summary';
+  }
+
+  function stepLabel() {
+    return state.index < n
+      ? 'Question ' + (state.index + 1) + ' of ' + n
+      : 'Summary, ' + answeredCount() + ' of ' + n + ' answered';
+  }
+
+  function optionHtml(o, j, base, type, picks) {
+    const oid = 'opt-' + base + '-' + (j + 1);
+    return '<li class="opt' + (o.recommended ? ' is-recommended' : '') + '">' +
+      '<input type="' + type + '" id="' + oid + '" name="' + base + '"' + (picks.includes(o.id) ? ' checked' : '') + '>' +
+      '<label for="' + oid + '">' +
+        '<span class="opt-key" aria-hidden="true">' + (j + 1) + '</span>' +
+        '<span class="opt-text">' +
+          '<span class="opt-label">' + Core.renderInline(o.label) + '</span>' +
+          (o.recommended ? '<span class="sr"> (recommended)</span>' : '') +
+          (o.detail ? '<span class="opt-detail">' + Core.renderInline(o.detail) + '</span>' : '') +
+        '</span>' +
+      '</label>' +
+    '</li>';
+  }
+
+  function controlsHtml(q, i, base) {
+    const keys = Math.min(9, q.options.length);
+    return '<div class="ctrl" data-part="3">' +
+        '<button type="button" class="btn btn-back" id="' + base + '-back"' + (i === 0 ? ' hidden' : '') + '>Back</button>' +
+        '<button type="button" class="btn btn-primary btn-next" id="' + base + '-next">' + (isAnswered(q) ? 'Continue' : 'Skip') + '</button>' +
+      '</div>' +
+      '<p class="kbd-hint" data-part="3">Keys 1–' + keys + ' pick, Enter continues, ← goes back</p>';
+  }
+
+  function buildQuestion(q, i, withControls) {
+    const a = answerOf(q);
+    const base = qid(q);
+    const type = q.multiple ? 'checkbox' : 'radio';
+    const section = document.createElement('section');
+    section.className = 'q';
+    section.id = base;
+    section.dataset.index = String(i);
+    section.setAttribute('aria-labelledby', base + '-title');
+    section.innerHTML =
+      '<div class="q-margin" data-part="0">' +
+        '<span class="q-num" aria-hidden="true">' + (i + 1) + '</span>' +
+        (q.context ? '<div class="q-context" role="note">' + Core.renderMarkdown(q.context) + '</div>' : '') +
+      '</div>' +
+      '<div class="q-main">' +
+        '<fieldset class="q-set">' +
+          '<legend class="q-legend" data-part="1">' +
+            '<h2 class="q-title" id="' + base + '-title" tabindex="-1"><span class="sr">Question ' + (i + 1) + ': </span>' + Core.renderInline(q.question) + '</h2>' +
+          '</legend>' +
+          (q.multiple ? '<p class="q-hint" data-part="1">Pick any</p>' : '') +
+          '<ol class="opts' + (q.multiple ? ' opts-multi' : '') + '" data-part="2">' +
+            q.options.map((o, j) => optionHtml(o, j, base, type, a.picks)).join('') +
+          '</ol>' +
+        '</fieldset>' +
+        '<div class="note" data-part="3">' +
+          '<label for="' + base + '-note">Your own answer</label>' +
+          '<textarea class="note-input" id="' + base + '-note" rows="1"></textarea>' +
+        '</div>' +
+        (withControls ? controlsHtml(q, i, base) : '') +
+      '</div>';
+
+    section.querySelectorAll('.opt input').forEach((input, j) => {
+      input.addEventListener('click', () => onPick(q, j, input));
+      input.addEventListener('change', () => {
+        const id = q.options[j].id;
+        if (!q.multiple && input.checked && answerOf(q).picks[0] !== id) {
+          answerOf(q).picks = [id];
+          changed(q);
+        }
+      });
+    });
+
+    const note = section.querySelector('.note-input');
+    note.value = a.note;
+    note.placeholder = q.notePlaceholder || 'Add a note, or answer in your own words';
+    note.addEventListener('input', () => {
+      answerOf(q).note = note.value;
+      autosize(note);
+      changed(q);
+    });
+
+    if (withControls) {
+      section.querySelector('.btn-back').addEventListener('click', back);
+      section.querySelector('.btn-next').addEventListener('click', next);
+    }
+    return section;
+  }
+
+  function summaryItemHtml(q, i) {
+    const a = state.answers[q.id] || { picks: [], note: '' };
+    const labels = q.options.filter((o) => a.picks.includes(o.id)).map((o) => Core.renderInline(o.label)).join('; ');
+    const note = a.note.trim();
+    const key = idPart(q.id);
+    return '<li class="sum-item">' +
+      '<span class="sum-n" aria-hidden="true">' + (i + 1) + '</span>' +
+      '<div class="sum-body">' +
+        '<button type="button" class="sum-q" id="sum-go-' + key + '" data-go="' + i + '"><span class="sr">Question ' + (i + 1) + ': </span>' + esc(Core.plainText(q.question)) + '</button>' +
+        (labels ? '<p class="sum-a">' + labels + '</p>' : '') +
+        (note ? '<p class="sum-note"><span class="sum-note-l">Note</span>' + esc(note) + '</p>' : '') +
+        (!labels && !note
+          ? '<p class="sum-skip"><span>Skipped</span><button type="button" class="link" id="sum-answer-' + key + '" data-go="' + i + '">Answer it</button></p>'
+          : '') +
+      '</div>' +
+    '</li>';
+  }
+
+  function fillSummary(section, withControls) {
+    const count = answeredCount();
+    section.innerHTML =
+      '<div class="q-margin" data-part="0">' +
+        '<div class="q-context" role="note"><p>' + count + ' of ' + n + ' answered.</p>' +
+        '<p>Copy the answers, then paste them into the chat.</p></div>' +
+      '</div>' +
+      '<div class="q-main">' +
+        '<h2 class="q-title" id="summary-title" tabindex="-1" data-part="1">Your answers</h2>' +
+        '<ol class="sum" data-part="2">' + questions.map(summaryItemHtml).join('') + '</ol>' +
+        '<div class="ctrl" data-part="3">' +
+          (withControls ? '<button type="button" class="btn btn-back" id="summary-back">Back</button>' : '') +
+          '<button type="button" class="btn btn-primary" id="copy-answers">Copy answers</button>' +
+        '</div>' +
+        '<div class="copy-fallback" id="copy-fallback" hidden>' +
+          '<p>Press ⌘C to copy</p>' +
+          '<textarea id="copy-text" readonly rows="12" aria-label="Your answers as text"></textarea>' +
+        '</div>' +
+      '</div>';
+
+    section.querySelectorAll('[data-go]').forEach((b) => {
+      b.addEventListener('click', () => goTo(Number(b.dataset.go)));
+    });
+    const backBtn = section.querySelector('#summary-back');
+    if (backBtn) backBtn.addEventListener('click', back);
+    const copyBtn = section.querySelector('#copy-answers');
+    copyBtn.addEventListener('click', () => copyAnswers(copyBtn, section));
+  }
+
+  function buildSummary(withControls) {
+    const section = document.createElement('section');
+    section.className = 'q q-summary';
+    section.id = 'summary';
+    section.dataset.index = String(n);
+    section.setAttribute('aria-labelledby', 'summary-title');
+    fillSummary(section, withControls);
+    return section;
+  }
+
+  let copyTimer = 0;
+  function copyAnswers(btn, section) {
+    const text = Core.formatAnswers(data, state.answers);
+    const box = section.querySelector('.copy-fallback');
+    const area = section.querySelector('#copy-text');
+    const done = () => {
+      btn.textContent = 'Copied';
+      announce('Answers copied. Paste them into the chat.');
+      window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(() => { btn.textContent = 'Copy answers'; }, 2000);
+    };
+    const fallback = () => {
+      box.hidden = false;
+      area.value = text;
+      area.focus({ preventScroll: false });
+      area.select();
+      announce('Copy is blocked here. Press Command C to copy.');
+    };
+    try {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } catch (e) {
+      fallback();
+    }
+  }
+
+  const fieldSizing = Boolean(window.CSS && CSS.supports && CSS.supports('field-sizing', 'content'));
+  function autosize(el) {
+    if (fieldSizing) return;
+    el.style.height = 'auto';
+    el.style.height = (el.scrollHeight + 2) + 'px';
+  }
+
+  function onPick(q, j, input) {
+    const a = answerOf(q);
+    const id = q.options[j].id;
+    if (q.multiple) {
+      a.picks = input.checked
+        ? q.options.map((o) => o.id).filter((x) => x === id || a.picks.includes(x))
+        : a.picks.filter((x) => x !== id);
+    } else if (a.picks.length === 1 && a.picks[0] === id) {
+      input.checked = false;
+      a.picks = [];
+    } else {
+      a.picks = [id];
+    }
+    changed(q);
+  }
+
+  function toggleOption(q, j) {
+    const o = q.options[j];
+    if (!o) return;
+    const a = answerOf(q);
+    const has = a.picks.includes(o.id);
+    if (q.multiple) {
+      a.picks = q.options.map((x) => x.id).filter((x) => (x === o.id ? !has : a.picks.includes(x)));
+    } else {
+      a.picks = has ? [] : [o.id];
+    }
+    const section = byId(qid(q));
+    if (section) {
+      section.querySelectorAll('.opt input').forEach((input, k) => {
+        input.checked = a.picks.includes(q.options[k].id);
+      });
+    }
+    changed(q);
+  }
+
+  function changed(q) {
+    saveDraft();
+    updateProgress();
+    const nextBtn = byId(qid(q) + '-next');
+    if (nextBtn) nextBtn.textContent = isAnswered(q) ? 'Continue' : 'Skip';
+    if (state.mode === 'list') {
+      const summary = byId('summary');
+      if (summary) fillSummary(summary, false);
+    }
+  }
+
+  const buildStep = (i) => (i < n ? buildQuestion(questions[i], i, true) : buildSummary(true));
+  const currentStep = () => stage.querySelector('.q:not(.is-leaving)');
+
+  function focusHeading(section) {
+    const h = section && section.querySelector('.q-title');
+    if (h) h.focus({ preventScroll: true });
+  }
+
+  function scrollToStage() {
+    const y = window.scrollY + stage.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 8;
+    window.scrollTo(0, Math.max(0, y));
+  }
+
+  function animateIn(step, dir, delay) {
+    if (typeof step.animate !== 'function') return;
+    if (reduced()) {
+      step.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear', fill: 'backwards' });
+      return;
+    }
+    step.querySelectorAll('[data-part]').forEach((el) => {
+      const part = Number(el.dataset.part) || 0;
+      el.animate(
+        [{ opacity: 0, transform: 'translateX(' + SHIFT * dir + 'px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 300, delay: delay + part * 30, easing: EASE_OUT, fill: 'backwards' }
+      );
+    });
+  }
+
+  let leaving = null;
+  function go(to) {
+    const target = Math.max(0, Math.min(n, to));
+    const from = currentStep();
+    if (target === state.index && from) return;
+    const dir = target > state.index ? 1 : -1;
+    state.index = target;
+    saveDraft();
+
+    if (leaving) {
+      leaving.remove();
+      leaving = null;
+    }
+    const needScroll = stage.getBoundingClientRect().top < bar.getBoundingClientRect().bottom;
+    const scrolled = window.scrollY > 1;
+    const animated = Boolean(from) && !reduced() && typeof from.animate === 'function';
+
+    if (from && animated) {
+      leaving = from;
+      from.classList.add('is-leaving');
+      from.setAttribute('aria-hidden', 'true');
+      from.inert = true;
+      const out = from.animate(
+        [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(' + -SHIFT * dir + 'px)' }],
+        { duration: 220, easing: EASE_IN, fill: 'forwards' }
+      );
+      out.onfinish = () => {
+        if (leaving !== from) return;
+        from.remove();
+        leaving = null;
+        if (needScroll) scrollToStage();
+      };
+    } else if (from) {
+      from.remove();
+      if (needScroll) scrollToStage();
+    }
+
+    const step = buildStep(target);
+    stage.appendChild(step);
+    animateIn(step, dir, scrolled ? 220 : 110);
+    focusHeading(step);
+    updateProgress();
+    announce(stepLabel());
+  }
+
+  const next = () => { if (state.mode === 'pager' && state.index < n) go(state.index + 1); };
+  const back = () => { if (state.mode === 'pager' && state.index > 0) go(state.index - 1); };
+
+  function goTo(i) {
+    if (state.mode === 'pager') {
+      go(i);
+      return;
+    }
+    const section = stage.querySelector('[data-index="' + i + '"]');
+    if (!section) return;
+    state.index = i;
+    saveDraft();
+    updateProgress();
+    section.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+    focusHeading(section);
+  }
+
+  let observer = null;
+  function observe() {
+    if (observer) observer.disconnect();
+    observer = null;
+    if (state.mode !== 'list' || !('IntersectionObserver' in window)) return;
+    const seen = new Map();
+    const top = Math.round(bar.getBoundingClientRect().bottom) + 32;
+    observer = new IntersectionObserver((entries) => {
+      entries.forEach((e) => seen.set(Number(e.target.dataset.index), e.isIntersecting));
+      for (let i = 0; i <= n; i++) {
+        if (seen.get(i)) {
+          if (i !== state.index) {
+            state.index = i;
+            saveDraft();
+            updateProgress();
+          }
+          return;
+        }
+      }
+    }, { rootMargin: '-' + top + 'px 0px -55% 0px' });
+    stage.querySelectorAll('.q').forEach((s) => observer.observe(s));
+  }
+
+  function render() {
+    if (observer) observer.disconnect();
+    observer = null;
+    leaving = null;
+    stage.innerHTML = '';
+    stage.dataset.mode = state.mode;
+    document.querySelectorAll('.mode-btn').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
+    });
+    if (state.mode === 'pager') {
+      stage.appendChild(buildStep(state.index));
+    } else {
+      questions.forEach((q, i) => stage.appendChild(buildQuestion(q, i, false)));
+      stage.appendChild(buildSummary(false));
+    }
+    stage.querySelectorAll('.note-input').forEach(autosize);
+    updateProgress();
+  }
+
+  function showCurrentInList() {
+    const section = stage.querySelector('[data-index="' + state.index + '"]');
+    if (state.index > 0 && section) section.scrollIntoView({ block: 'start' });
+    else window.scrollTo(0, 0);
+  }
+
+  function setMode(mode) {
+    if (mode === state.mode) return;
+    state.mode = mode;
+    savePrefs();
+    render();
+    if (mode === 'list') showCurrentInList();
+    else window.scrollTo(0, 0);
+    observe();
+    announce(mode === 'list' ? 'List view' : 'One by one view, ' + stepLabel());
+  }
+
+  function questionForKeys(target) {
+    if (state.mode === 'pager') return state.index < n ? questions[state.index] : null;
+    const section = target && target.closest && target.closest('.q');
+    const i = section ? Number(section.dataset.index) : state.index;
+    return i < n ? questions[i] : null;
+  }
+
+  const viewButton = byId('view-btn');
+  const viewPanel = byId('view-panel');
+  const viewWidth = byId('view-width');
+  const viewRatio = byId('view-ratio');
+  const widthValue = byId('view-width-value');
+  const ratioValue = byId('view-ratio-value');
+  const sizes = Array.from(viewPanel.querySelectorAll('[data-size]'), (row) => {
+    const [smaller, larger] = row.querySelectorAll('button');
+    return { key: row.dataset.size, value: row.querySelector('output'), smaller, larger };
+  });
+  let view;
+
+  function syncWidthLabel() {
+    const label = view.width > window.innerWidth ? 'Full window' : view.width + ' px';
+    widthValue.textContent = label;
+    viewWidth.setAttribute('aria-valuetext', label);
+  }
+
+  function applyView(raw) {
+    view = Core.normalizeView(raw);
+    const questionShare = 100 - view.ratio;
+    root.style.setProperty('--page-w', view.width + 'px');
+    root.style.setProperty('--context-fr', view.ratio + 'fr');
+    root.style.setProperty('--question-fr', questionShare + 'fr');
+    viewWidth.value = view.width;
+    viewRatio.value = view.ratio;
+    syncWidthLabel();
+    ratioValue.textContent = view.ratio + ' : ' + questionShare;
+    viewRatio.setAttribute('aria-valuetext', view.ratio + '% context, ' + questionShare + '% question');
+    sizes.forEach(({ key, value, smaller, larger }) => {
+      const size = view[key];
+      const label = size + '%';
+      root.style.setProperty('--fs-' + key, size / 100);
+      if (value.value !== label) value.value = label;
+      smaller.disabled = Core.stepSize(size, -1) === size;
+      larger.disabled = Core.stepSize(size, 1) === size;
+    });
+  }
+
+  function updateView(raw) {
+    applyView(raw);
+    store(VIEW_KEY, view);
+    stage.querySelectorAll('.note-input').forEach(autosize);
+  }
+
+  viewPanel.addEventListener('toggle', (e) => {
+    const open = e.newState === 'open';
+    viewButton.setAttribute('aria-expanded', String(open));
+    if (!open) {
+      endWidthDrag();
+      viewButton.focus({ preventScroll: true });
+    }
+  });
+
+  function endWidthDrag() {
+    viewPanel.style.removeProperty('--view-drag-right');
+  }
+
+  viewWidth.addEventListener('pointerdown', () => {
+    viewPanel.style.setProperty('--view-drag-right', getComputedStyle(viewPanel).right);
+  });
+  window.addEventListener('pointerup', endWidthDrag);
+  window.addEventListener('pointercancel', endWidthDrag);
+  window.addEventListener('blur', endWidthDrag);
+  viewWidth.addEventListener('input', () => updateView({ ...view, width: viewWidth.valueAsNumber }));
+  viewRatio.addEventListener('input', () => updateView({ ...view, ratio: viewRatio.valueAsNumber }));
+  sizes.forEach(({ key, smaller, larger }) => {
+    smaller.addEventListener('click', () => updateView({ ...view, [key]: Core.stepSize(view[key], -1) }));
+    larger.addEventListener('click', () => updateView({ ...view, [key]: Core.stepSize(view[key], 1) }));
+  });
+  byId('view-reset').addEventListener('click', () => updateView());
+  window.addEventListener('resize', syncWidthLabel);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.altKey || e.isComposing) return;
+    const t = e.target instanceof Element ? e.target : document.body;
+    if (viewPanel.contains(t) || (t instanceof HTMLInputElement && t.type !== 'radio' && t.type !== 'checkbox')) return;
+    const inText = t.matches('textarea, [contenteditable="true"]');
+    const inNote = t.classList.contains('note-input');
+    const pager = state.mode === 'pager';
+
+    if (e.key === 'Enter') {
+      if (!pager) return;
+      if (inNote) {
+        if (e.metaKey || e.ctrlKey) {
+          e.preventDefault();
+          next();
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.shiftKey || inText || t.closest('button, a')) return;
+      e.preventDefault();
+      next();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || inText) return;
+    if (pager && e.key === 'ArrowRight') {
+      e.preventDefault();
+      next();
+    } else if (pager && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      back();
+    } else if (/^[1-9]$/.test(e.key)) {
+      const q = questionForKeys(t);
+      if (!q) return;
+      e.preventDefault();
+      toggleOption(q, Number(e.key) - 1);
+    }
+  });
+
+  document.querySelectorAll('.mode-btn').forEach((b) => {
+    b.addEventListener('click', () => setMode(b.dataset.mode));
+  });
+  const lookButton = byId('look');
+  lookButton.setAttribute('aria-pressed', String(root.getAttribute('data-look') === 'dark'));
+  lookButton.addEventListener('click', () => {
+    const look = root.getAttribute('data-look') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-look', look);
+    lookButton.setAttribute('aria-pressed', String(look === 'dark'));
+    try { localStorage.setItem('interview:look', look); } catch {}
+  });
+
+  document.querySelectorAll('.sw').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.palette = b.dataset.palette;
+      savePrefs();
+      applyPalette();
+    });
+  });
+
+  applyPalette();
+  applyView(load(VIEW_KEY));
+  buildMarks();
+  render();
+  setBarHeight();
+  if ('ResizeObserver' in window) new ResizeObserver(setBarHeight).observe(bar);
+  else window.addEventListener('resize', setBarHeight);
+  if (state.mode === 'list') showCurrentInList();
+  observe();
+})();
+</script>
