@@ -5,15 +5,20 @@ DATA="${JIRA_DATA:?set JIRA_DATA to the data directory of the jira plugin}"
 USAGE="usage: reply.sh <KEY> <parent-comment-id | focusedCommentId URL> [text | -]"
 KEY="${1:?$USAGE}"
 PARENT="${2:?$USAGE}"
-case "$PARENT" in
-  *focusedCommentId=*) PARENT="${PARENT#*focusedCommentId=}"; PARENT="${PARENT%%[!0-9]*}" ;;
-esac
+LINK_BASE=""
+if [[ "$PARENT" =~ ^(https?://[^/?#]+)/browse/([^/?#]+)\?(.*&)?focusedCommentId=([0-9]+) ]]; then
+  LINK_BASE="${BASH_REMATCH[1]}"
+  LINK_KEY="${BASH_REMATCH[2]}"
+  PARENT="${BASH_REMATCH[4]}"
+  [ "$LINK_KEY" = "$KEY" ] || { echo "the link is a comment of $LINK_KEY, not of $KEY" >&2; exit 2; }
+fi
 [[ "$PARENT" =~ ^[0-9]+$ ]] || { echo "the parent must be a comment id or a focusedCommentId link: $2" >&2; exit 2; }
 
 . "$DATA/credentials.env"
 : "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"
 : "${JIRA_API_TOKEN:?set JIRA_API_TOKEN in credentials.env}"
-: "${JIRA_BASE:?set JIRA_BASE in credentials.env}"
+[ -n "$LINK_BASE" ] && JIRA_BASE="$LINK_BASE"
+[ -n "${JIRA_BASE:-}" ] || { echo "no Jira base URL: pass the full focusedCommentId link as the parent, or add JIRA_BASE to credentials.env" >&2; exit 2; }
 
 if [ "${3:--}" = - ]; then TEXT="$(cat)"; else TEXT="$3"; fi
 [ -n "${TEXT//[[:space:]]/}" ] || { echo "the reply text is empty" >&2; exit 2; }

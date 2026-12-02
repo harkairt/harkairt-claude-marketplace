@@ -16,13 +16,15 @@ umask 077; mkdir -p "${CLAUDE_PLUGIN_DATA}"; read "e?Atlassian email: "; read -s
 
 The user creates the token at https://id.atlassian.com/manage-profile/security/api-tokens.
 
+`credentials.env` holds `JIRA_EMAIL` and `JIRA_API_TOKEN`. `JIRA_BASE` (for example `https://example.atlassian.net`) is optional there: the script takes the base URL from the parent link.
+
 ## 2. Get the approval
 
 A reply is public to everyone on the card. Show the user the exact text, the card key and the parent comment (author and first words). Post only after a clear yes to that exact text. A change to the text needs a new yes.
 
 ## 3. Post
 
-The parent is the numeric comment id or the full link with `focusedCommentId=<id>`. Pass the text on stdin with a quoted heredoc, so the shell changes nothing in it:
+Pass the full link `https://<host>/browse/<KEY>?focusedCommentId=<id>` as `<parent>`: the script takes the base URL from it, and fails when its key is not `<KEY>`. Without the link, ask the user for it. A bare numeric comment id works only when `credentials.env` has `JIRA_BASE`. Pass the text on stdin with a quoted heredoc, so the shell changes nothing in it:
 
 ```bash
 JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/reply/scripts/reply.sh" <KEY> <parent> - <<'EOF'

@@ -120,6 +120,22 @@ respond 401 'unauthorized'
 reply MHA-7 123 "ok"
 check "token is not in the output of a failure" '! grep -q s3cr3t "$OUT" "$ERR"'
 
+echo "# credentials.env without JIRA_BASE"
+new_case nobase
+printf 'JIRA_EMAIL=t@example.com\nJIRA_API_TOKEN=s3cr3t-token\n' > "$JIRA_DATA/credentials.env"
+reply MHA-7 "https://acme.atlassian.net/browse/MHA-7?focusedCommentId=123" "ok"
+check "link gives the base: posts to its host" 'grep -qx "https://acme.atlassian.net/rest/api/3/issue/MHA-7/comment" "$FAKE_DIR/args"'
+check "link gives the base: the printed link uses its host" '[ "$(cat "$OUT")" = "[MHA-7 💬 555](https://acme.atlassian.net/browse/MHA-7?focusedCommentId=555)" ]'
+rm -f "$FAKE_DIR/args"
+reply MHA-7 123 "ok"
+check "bare id without a base fails without a request" '[ "$CODE" = 2 ] && [ ! -e "$FAKE_DIR/args" ]'
+check "says how to give the base" 'grep -q "focusedCommentId link" "$ERR" && grep -q "JIRA_BASE" "$ERR"'
+
+echo "# link of another card"
+new_case otherkey
+reply MHA-7 "https://jira.invalid/browse/MHA-8?focusedCommentId=123" "ok"
+check "key mismatch fails without a request" '[ "$CODE" = 2 ] && [ ! -e "$FAKE_DIR/args" ] && grep -q "MHA-8" "$ERR"'
+
 echo "# without jq, python3 does the JSON"
 new_case python
 TOOLS_PATH="$WORK/nojq"

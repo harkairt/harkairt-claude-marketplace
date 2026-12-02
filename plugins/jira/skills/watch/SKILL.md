@@ -10,7 +10,7 @@ Each tracked card has one sub-session. The script decides the title of each sub-
 
 Data lives in `${CLAUDE_PLUGIN_DATA}`, the data directory of the `jira` plugin. It survives plugin updates. Write no state in `${CLAUDE_PLUGIN_ROOT}`. The `projects/...` paths below are in the home of this skill, `${CLAUDE_PLUGIN_DATA}/watch`.
 
-- `${CLAUDE_PLUGIN_DATA}/credentials.env` holds `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_BASE` (for example `https://example.atlassian.net`). All projects and all skills of the `jira` plugin share it.
+- `${CLAUDE_PLUGIN_DATA}/credentials.env` holds `JIRA_EMAIL` and `JIRA_API_TOKEN`, and can hold `JIRA_BASE` (for example `https://example.atlassian.net`). Each project needs `JIRA_BASE` here or in its `project.env`. All projects and all skills of the `jira` plugin share it.
 - `projects/<project>/cards.txt` holds one entry per line. The user edits it by hand. The script ignores blank lines and lines that start with `#`. There are three kinds of line:
   - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done, and the done subtasks in their grace period (see "Done subtasks").
   - An email, for example `jane@example.com`. It tracks every card that is assigned to this person and is not done.
