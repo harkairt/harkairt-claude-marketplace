@@ -48,6 +48,16 @@ A relevant answer can arrive after a subtask is done. So a done subtask keeps se
 
 The script does not know the sessions. The host does. So the host decides what to do with an event of a done subtask: it acts only when a session for the key exists. If no session exists, the host ignores the event and creates no session. The user sees nothing about such a subtask.
 
+## Dismissed cards
+
+A key is dismissed when the archived session of the key exists and no session of the key exists (see step 3). The user dismisses a card when the user archives its session. For a dismissed key:
+
+- Start no session: not in step 3, and not for `CARDS ADDED`, `CARDS MATCHED` or `SUBTASK PENDING`. For `SUBTASK PENDING`, run `... <project> ack <KEY>`, so that the script stops the retries.
+- Ignore all its events (`NEW COMMENT`, `EDITED COMMENT`, `CARD CHANGED`, `TITLE`, `SUBTASK DONE`, `SUBTASK RETIRED`, `SUBTASK GONE` and the others): no user line, no PushNotification, no forward, no rename.
+- Do not report it as stale (see "Removed card").
+
+To track the key again, the user unarchives the session. Then the session is active, and the normal rules apply.
+
 ## 1. Check the set-up
 
 `$ARGUMENTS` names the project. If it does not, ask the user.
@@ -72,11 +82,13 @@ Each argument after the project is a card key, an email, or a quoted JQL query. 
 
 ## 3. Reconcile the sub-sessions
 
-Do this at the start and after each card event. List the sessions with `list_sessions`. Keep only the sessions of this host: a session whose `startedBy` is this host, and a subtask session whose `startedBy` is one of those sessions. Another host owns all other sessions, also when their titles match a key. "The session of a key" in this skill always means a session of this host. A session belongs to a key when its title, after its leading characters that are not letters (the prefixes, for example `🫡 `), starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). Keys always start with a letter, and prefixes have no letters. A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
+Do this at the start and after each card event. List the sessions with `list_sessions` and `linked: true`, `include_archived: true`, `limit: 1000`. The tool has no pages and does not tell when the limit cuts the list. So if the row count equals the limit, call again with a 2× higher limit until the count is lower. The text "No other sessions found." is an empty list. Keep only the sessions of this host: a session whose `startedBy` is this host, and a subtask session whose `startedBy` is one of those sessions. Another host owns all other sessions, also when their titles match a key. If a card session that this host started is missing from the result, or the result has no archived rows while the user says that some are archived, call again without `linked` (same `include_archived` and limit rule) and apply the same filter.
+
+"The session of a key" in this skill always means an active session of this host (`isArchived: false`). "The archived session of a key" means a session of this host with `isArchived: true`. A session belongs to a key when its title, after its leading characters that are not letters (the prefixes, for example `🫡 `), starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). Keys always start with a letter, and prefixes have no letters. This rule applies to archived sessions too. A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
 
 Get the tracked keys with `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, and the cards that an email or a query finds. A session of a done subtask in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
 
-- A listed key in `cards.txt` without a session: create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
+- A listed key in `cards.txt` without a session that is not dismissed (see "Dismissed cards"): create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
 - A session whose key is not in the `tracked` output: report it as stale (see "Removed card"). Report it once for each key per host session.
 - Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> pending`. It prints `<KEY> <PARENT>` for each subtask that waits for a session. Handle each one as a `SUBTASK PENDING` event.
 - Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> titles`. Rename each session of this host whose title differs from the title of its key with `set_session_title` (see "Session titles"). This also covers the subtask sessions that a parent session created after the `TITLE` event.
@@ -93,7 +105,7 @@ The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the comman
 
 ## 5. On exit
 
-Read the output file. Each line is one event. Some events have indented lines below them. Handle all events, then start the watch again (step 4).
+Read the output file. Each line is one event. Some events have indented lines below them. Handle all events, then start the watch again (step 4). Ignore each event of a dismissed key, except the `ack` for `SUBTASK PENDING` (see "Dismissed cards").
 
 **`NEW COMMENT <KEY> id=<id> by <name>: <text>`** and **`EDITED COMMENT ...`**
 1. Tell the user in one line: card, author, first words.
@@ -119,7 +131,7 @@ Read the output file. Each line is one event. Some events have indented lines be
 1. If a session for `<KEY>` exists and was started by the parent session (`startedBy` in `list_sessions`), run `... <project> ack <KEY>`. Done.
 2. If it exists with another parent, tell the user and run `ack`.
 3. Otherwise find the session of `<PARENT>` and send it a message: start a sub-session for `<KEY>` with `start_session`, the title of `<KEY>` (see "Session titles"), the model and the brief from "New card". Never create the session here: the app links a session to the session that started it, and that link is the hierarchy.
-4. If `<PARENT>` has no session, create it first (see "New card") and ask it as soon as it exists.
+4. If `<PARENT>` is dismissed, run `ack` and create no session. If `<PARENT>` has no session, create it first (see "New card") and ask it as soon as it exists.
 5. Do not run `ack` after sending. The script repeats the event after `RETRY_AFTER` seconds, up to 3 tries. A session that now exists ends the retry (step 1).
 
 **`SUBTASK STUCK: <PARENT> <KEY>`**: 3 tries did not create the session. Tell the user. Do not create a flat session. The user decides.
@@ -144,6 +156,6 @@ Read the output file. Each line is one event. Some events have indented lines be
 
 ## Removed card
 
-If the key is in the `tracked` output, another line still tracks it: do nothing. Otherwise find the session of the key. Tell the user in one line: the sub-session [title](#session-id) is stale because the card is not tracked any more, and it gets no more updates. The user decides: add the key back to `cards.txt`, or archive the session. Do not archive the session and do not edit `cards.txt` without a clear yes. If no session matches, say so and do nothing else.
+If the key is in the `tracked` output, another line still tracks it: do nothing. If the key is dismissed, do nothing (see "Dismissed cards"). Otherwise find the session of the key. Tell the user in one line: the sub-session [title](#session-id) is stale because the card is not tracked any more, and it gets no more updates. The user decides: add the key back to `cards.txt`, or archive the session. Do not archive the session and do not edit `cards.txt` without a clear yes. If no session matches, say so and do nothing else.
 
 The watch stops when the session or the app closes. Start it again in the next session.
