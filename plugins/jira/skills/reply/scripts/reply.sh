@@ -54,19 +54,28 @@ field() {
   fi
 }
 
+call() {
+  local resp code body
+  # The token goes to curl on stdin (-K -), so it never shows in the process list.
+  resp="$(printf 'user = "%s:%s"\n' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | curl -sS --max-time 30 -K - \
+    -H "Accept: application/json" -w '\n%{http_code}' "$@")" || return 1
+  code="${resp##*$'\n'}"
+  body="${resp%$'\n'*}"
+  case "$code" in
+    2??) printf '%s\n' "$body" ;;
+    *) printf 'Jira answered HTTP %s:\n%s\n' "$code" "$body" >&2; return 1 ;;
+  esac
+}
+
+given="$PARENT"
+parent_body="$(call "$JIRA_BASE/rest/api/3/issue/$KEY/comment/$PARENT")" || exit 1
+root="$(field parentId <<< "$parent_body")"
+[ -n "$root" ] && PARENT="$root"
+
 build_body > "$TMP" || exit 1
 
-# The token goes to curl on stdin (-K -), so it never shows in the process list.
-resp="$(printf 'user = "%s:%s"\n' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | curl -sS --max-time 30 -K - \
-  -X POST -H "Content-Type: application/json" -H "Accept: application/json" \
-  --data-binary "@$TMP" -w '\n%{http_code}' \
+body="$(call -X POST -H "Content-Type: application/json" --data-binary "@$TMP" \
   "$JIRA_BASE/rest/api/3/issue/$KEY/comment")" || exit 1
-code="${resp##*$'\n'}"
-body="${resp%$'\n'*}"
-case "$code" in
-  2??) ;;
-  *) printf 'Jira answered HTTP %s:\n%s\n' "$code" "$body" >&2; exit 1 ;;
-esac
 
 id="$(field id <<< "$body")"
 link="[$KEY 💬 $id]($JIRA_BASE/browse/$KEY?focusedCommentId=$id)"
@@ -74,4 +83,5 @@ if [ -z "$(field parentId <<< "$body")" ]; then
   printf 'Jira ignored parentId and created a top-level comment, not a reply: %s\n' "$link" >&2
   exit 3
 fi
+[ -n "$root" ] && printf '%s is a reply; posted under its root %s\n' "$given" "$root" >&2
 printf '%s\n' "$link"

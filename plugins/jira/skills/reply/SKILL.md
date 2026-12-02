@@ -4,7 +4,7 @@ description: Reply to a Jira Cloud comment as a threaded reply under it. The Atl
 argument-hint: '<KEY> <comment id | focusedCommentId link> [text]'
 ---
 
-The script posts the reply with `POST {JIRA_BASE}/rest/api/3/issue/<KEY>/comment` and a `parentId` field. `parentId` is not in the documented API (source: https://community.developer.atlassian.com/t/how-to-add-threaded-comments-in-jira-cloud-using-rest-api/92545). A reply to a top-level comment works. A reply to a reply is untested: tell the user before you post one.
+The script posts the reply with `POST {JIRA_BASE}/rest/api/3/issue/<KEY>/comment` and a `parentId` field. `parentId` is not in the documented API (source: https://community.developer.atlassian.com/t/how-to-add-threaded-comments-in-jira-cloud-using-rest-api/92545). Jira threads have one level: a reply to a reply fails. So the script reads the parent first, and when the parent is a reply, it posts under the root comment of that reply.
 
 ## 1. Check the set-up
 
@@ -20,7 +20,7 @@ The user creates the token at https://id.atlassian.com/manage-profile/security/a
 
 ## 2. Get the approval
 
-A reply is public to everyone on the card. Show the user the exact text, the card key and the parent comment (author and first words). Post only after a clear yes to that exact text. A change to the text needs a new yes.
+A reply is public to everyone on the card. Show the user the exact text, the card key and the parent comment (author and first words). If the given comment is a reply, name its root as the parent: the reply goes there. Post only after a clear yes to that exact text. A change to the text needs a new yes.
 
 ## 3. Post
 

@@ -9,8 +9,10 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$FAKE_DIR/args"
-cat > "$FAKE_DIR/stdin"
+p=get_
+case " $* " in *" --data-binary "*) p= ;; esac
+printf '%s\n' "$@" > "$FAKE_DIR/${p}args"
+cat > "$FAKE_DIR/${p}stdin"
 with_code=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -19,8 +21,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-cat "$FAKE_DIR/response"
-[ "$with_code" = 1 ] && printf '\n%s' "$(cat "$FAKE_DIR/code")"
+cat "$FAKE_DIR/${p}response"
+[ "$with_code" = 1 ] && printf '\n%s' "$(cat "$FAKE_DIR/${p}code")"
 exit 0
 FAKE
 chmod +x "$WORK/bin/curl"
@@ -34,11 +36,17 @@ new_case() {
   mkdir -p "$FAKE_DIR" "$JIRA_DATA"
   printf 'JIRA_EMAIL=t@example.com\nJIRA_API_TOKEN=s3cr3t-token\nJIRA_BASE=https://jira.invalid\n' > "$JIRA_DATA/credentials.env"
   respond 201 '{"id":"555","parentId":"123","body":{}}'
+  parent_is 200 '{"id":"123","body":{}}'
 }
 
 respond() {
   printf '%s' "$1" > "$FAKE_DIR/code"
   printf '%s' "$2" > "$FAKE_DIR/response"
+}
+
+parent_is() {
+  printf '%s' "$1" > "$FAKE_DIR/get_code"
+  printf '%s' "$2" > "$FAKE_DIR/get_response"
 }
 
 mkdir -p "$WORK/nojq"
@@ -114,8 +122,8 @@ check "says a top-level comment was created, with its link" 'grep -qi "top-level
 echo "# the token stays secret"
 new_case secret
 reply MHA-7 123 "ok"
-check "token is not on the curl command line" '! grep -q s3cr3t "$FAKE_DIR/args"'
-check "token goes to curl on stdin" 'grep -q s3cr3t "$FAKE_DIR/stdin"'
+check "token is not on the curl command line" '! grep -q s3cr3t "$FAKE_DIR/args" "$FAKE_DIR/get_args"'
+check "token goes to curl on stdin" 'grep -q s3cr3t "$FAKE_DIR/stdin" && grep -q s3cr3t "$FAKE_DIR/get_stdin"'
 respond 401 'unauthorized'
 reply MHA-7 123 "ok"
 check "token is not in the output of a failure" '! grep -q s3cr3t "$OUT" "$ERR"'
@@ -135,6 +143,27 @@ echo "# link of another card"
 new_case otherkey
 reply MHA-7 "https://jira.invalid/browse/MHA-8?focusedCommentId=123" "ok"
 check "key mismatch fails without a request" '[ "$CODE" = 2 ] && [ ! -e "$FAKE_DIR/args" ] && grep -q "MHA-8" "$ERR"'
+
+echo "# parent is a root comment"
+new_case root
+reply MHA-7 123 "ok"
+check "reads the parent comment first" 'grep -qx "https://jira.invalid/rest/api/3/issue/MHA-7/comment/123" "$FAKE_DIR/get_args"'
+check "root parent is used as it is, with no note" '[ "$(jq .parentId "$FAKE_DIR/body")" = 123 ] && [ ! -s "$ERR" ]'
+
+echo "# parent is a reply"
+new_case nested
+parent_is 200 '{"id":"124","parentId":"123","body":{}}'
+reply MHA-7 124 "ok"
+check "posts under the root of the reply" '[ "$CODE" = 0 ] && [ "$(jq .parentId "$FAKE_DIR/body")" = 123 ]'
+check "says it used the root" 'grep -qx "124 is a reply; posted under its root 123" "$ERR"'
+check "stdout stays the link" '[ "$(cat "$OUT")" = "[MHA-7 💬 555](https://jira.invalid/browse/MHA-7?focusedCommentId=555)" ]'
+
+echo "# parent cannot be read"
+new_case getfail
+parent_is 404 '{"errorMessages":["Comment not found"]}'
+reply MHA-7 999 "ok"
+check "failed read exits non-zero with status and body" '[ "$CODE" != 0 ] && grep -q 404 "$ERR" && grep -q "Comment not found" "$ERR"'
+check "failed read posts nothing" '[ ! -e "$FAKE_DIR/args" ] && [ ! -s "$OUT" ]'
 
 echo "# without jq, python3 does the JSON"
 new_case python
