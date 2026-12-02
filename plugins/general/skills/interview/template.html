@@ -1,5 +1,8 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Release plan for the CLI</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@300;400&family=Spectral:ital,wght@0,200;0,300;0,400;1,300;1,400&display=swap">
 <style>
 :root {
@@ -19,6 +22,8 @@
   --fs-question: 1;
   --fs-options: 1;
   --fs-note: 1;
+  --fs-intro: 1;
+  --intro-font: var(--serif);
   --col-gap: 4rem;
   --key-w: 2.75rem;
   --hit: 44px;
@@ -471,6 +476,21 @@ button:focus-visible {
 }
 .view-size .btn:focus-visible { outline-offset: -2px; }
 .view-reset { margin-top: .25rem; font-size: .8125rem; }
+.view-font {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: var(--hit);
+  border-bottom: 1px solid var(--line);
+}
+.view-font select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: .2rem .4rem;
+}
 
 @media (width < 600px) {
   #view-panel {
@@ -503,9 +523,12 @@ button:focus-visible {
 
 .head { padding-block: 2.75rem .25rem; }
 .head[hidden] { display: none; }
+:root[data-intro-font="serif"] { --intro-font: Georgia, "Times New Roman", serif; }
+:root[data-intro-font="sans"] { --intro-font: var(--sans); }
+:root[data-intro-font="mono"] { --intro-font: var(--mono); }
 .head-intro {
-  max-width: 34em;
-  font-size: 1.1875rem;
+  font-family: var(--intro-font);
+  font-size: calc(1.1875rem * var(--fs-intro));
   line-height: 1.55;
   color: var(--fg);
   text-wrap: pretty;
@@ -863,14 +886,12 @@ button:focus-visible {
 }
 
 @container (min-width: 760px) {
-  .head,
   .q {
     display: grid;
     grid-template-columns: var(--panes);
     column-gap: var(--col-gap);
     align-items: start;
   }
-  .head-intro { grid-column: 2; }
   .q-margin { margin-bottom: 0; }
   .q-num { font-size: 3.5rem; margin-top: -.45rem; }
   .opts,
@@ -908,7 +929,8 @@ button:focus-visible {
       style.setProperty('--context-fr', ratio + 'fr');
       style.setProperty('--question-fr', (100 - ratio) + 'fr');
       const steps = [70, 80, 90, 100, 110, 120, 130];
-      ['context', 'question', 'options', 'note'].forEach((key) => {
+      if (['serif', 'sans', 'mono'].includes(view.introFont)) root.setAttribute('data-intro-font', view.introFont);
+      ['context', 'question', 'options', 'note', 'intro'].forEach((key) => {
         if (!Number.isFinite(view[key])) return;
         const value = Math.max(steps[0], Math.min(steps[steps.length - 1], view[key]));
         const size = steps.reduce((nearest, step) => Math.abs(value - step) < Math.abs(value - nearest) ? step : nearest);
@@ -972,6 +994,21 @@ button:focus-visible {
         </div>
         <fieldset class="view-sizes">
           <legend>Text size</legend>
+          <div class="view-size" data-size="intro">
+            <span>Intro</span>
+            <button type="button" class="btn" aria-label="Decrease intro text size">A−</button>
+            <output class="view-value" aria-label="Intro text size">100%</output>
+            <button type="button" class="btn" aria-label="Increase intro text size"><span>A</span>+</button>
+          </div>
+          <div class="view-font">
+            <label for="view-intro-font">Intro font</label>
+            <select id="view-intro-font">
+              <option value="page">Page (Spectral)</option>
+              <option value="serif">Serif (Georgia)</option>
+              <option value="sans">Sans (Albert Sans)</option>
+              <option value="mono">Mono</option>
+            </select>
+          </div>
           <div class="view-size" data-size="context">
             <span>Context</span>
             <button type="button" class="btn" aria-label="Decrease context text size">A−</button>
@@ -1358,6 +1395,7 @@ button:focus-visible {
   }
 
   var SIZE_STEPS = [70, 80, 90, 100, 110, 120, 130];
+  var INTRO_FONTS = ['page', 'serif', 'sans', 'mono'];
 
   var MIN_SIZE = SIZE_STEPS[0];
   var MAX_SIZE = SIZE_STEPS[SIZE_STEPS.length - 1];
@@ -1384,7 +1422,9 @@ button:focus-visible {
       context: snapSize(view.context),
       question: snapSize(view.question),
       options: snapSize(view.options),
-      note: snapSize(view.note)
+      note: snapSize(view.note),
+      intro: snapSize(view.intro),
+      introFont: INTRO_FONTS.includes(view.introFont) ? view.introFont : 'page'
     };
   }
 
@@ -1949,6 +1989,7 @@ button:focus-visible {
   const viewRatio = byId('view-ratio');
   const widthValue = byId('view-width-value');
   const ratioValue = byId('view-ratio-value');
+  const introFont = byId('view-intro-font');
   const sizes = Array.from(viewPanel.querySelectorAll('[data-size]'), (row) => {
     const [smaller, larger] = row.querySelectorAll('button');
     return { key: row.dataset.size, value: row.querySelector('output'), smaller, larger };
@@ -1972,6 +2013,8 @@ button:focus-visible {
     syncWidthLabel();
     ratioValue.textContent = view.ratio + ' : ' + questionShare;
     viewRatio.setAttribute('aria-valuetext', view.ratio + '% context, ' + questionShare + '% question');
+    root.setAttribute('data-intro-font', view.introFont);
+    introFont.value = view.introFont;
     sizes.forEach(({ key, value, smaller, larger }) => {
       const size = view[key];
       const label = size + '%';
@@ -2009,6 +2052,7 @@ button:focus-visible {
   window.addEventListener('blur', endWidthDrag);
   viewWidth.addEventListener('input', () => updateView({ ...view, width: viewWidth.valueAsNumber }));
   viewRatio.addEventListener('input', () => updateView({ ...view, ratio: viewRatio.valueAsNumber }));
+  introFont.addEventListener('change', () => updateView({ ...view, introFont: introFont.value }));
   sizes.forEach(({ key, smaller, larger }) => {
     smaller.addEventListener('click', () => updateView({ ...view, [key]: Core.stepSize(view[key], -1) }));
     larger.addEventListener('click', () => updateView({ ...view, [key]: Core.stepSize(view[key], 1) }));

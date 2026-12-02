@@ -178,7 +178,7 @@ test('renderInline leaves links with other schemes as plain text', () => {
 });
 
 test('normalizeView restores the default layout from missing or invalid settings', () => {
-  const defaults = { width: 1080, ratio: 45, context: 100, question: 100, options: 100, note: 100 };
+  const defaults = { width: 1080, ratio: 45, context: 100, question: 100, options: 100, note: 100, intro: 100, introFont: 'page' };
   for (const raw of [undefined, null, false, 42, 'broken JSON', [], {}]) {
     assert.deepEqual(normalizeView(raw), defaults);
   }
@@ -203,12 +203,21 @@ test('normalizeView clamps and snaps width and pane ratio to the slider ranges',
 });
 
 test('normalizeView snaps text sizes and restores invalid or missing fields', () => {
-  assert.deepEqual(normalizeView({ context: 91, question: 106, options: 149, note: 79 }), {
-    width: 1080, ratio: 45, context: 90, question: 110, options: 130, note: 80
+  assert.deepEqual(normalizeView({ context: 91, question: 106, options: 149, note: 79, intro: 121 }), {
+    width: 1080, ratio: 45, context: 90, question: 110, options: 130, note: 80, intro: 120, introFont: 'page'
   });
-  assert.deepEqual(normalizeView({ context: '110', question: NaN, options: Infinity, note: {} }), {
-    width: 1080, ratio: 45, context: 100, question: 100, options: 100, note: 100
+  assert.deepEqual(normalizeView({ context: '110', question: NaN, options: Infinity, note: {}, intro: '90' }), {
+    width: 1080, ratio: 45, context: 100, question: 100, options: 100, note: 100, intro: 100, introFont: 'page'
   });
+});
+
+test('normalizeView keeps a known intro font and restores an unknown one to the page font', () => {
+  for (const font of ['page', 'serif', 'sans', 'mono']) {
+    assert.equal(normalizeView({ introFont: font }).introFont, font);
+  }
+  for (const font of ['comic', '', 3, null, 'toString']) {
+    assert.equal(normalizeView({ introFont: font }).introFont, 'page');
+  }
 });
 
 test('stepSize moves one step at a time and stops at the limits', () => {

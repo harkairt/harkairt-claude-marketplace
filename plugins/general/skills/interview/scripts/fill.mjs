@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import core from '../src/core.js';
 
-const titleTag = /^<title>[^<]*<\/title>/;
+const titleTag = /<title>[^<]*<\/title>/;
 const dataTag = /(<script type="application\/json" id="interview-data">)[\s\S]*?(<\/script>)/;
 
 async function fill() {

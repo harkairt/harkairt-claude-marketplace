@@ -258,6 +258,7 @@
   }
 
   var SIZE_STEPS = [70, 80, 90, 100, 110, 120, 130];
+  var INTRO_FONTS = ['page', 'serif', 'sans', 'mono'];
 
   var MIN_SIZE = SIZE_STEPS[0];
   var MAX_SIZE = SIZE_STEPS[SIZE_STEPS.length - 1];
@@ -284,7 +285,9 @@
       context: snapSize(view.context),
       question: snapSize(view.question),
       options: snapSize(view.options),
-      note: snapSize(view.note)
+      note: snapSize(view.note),
+      intro: snapSize(view.intro),
+      introFont: INTRO_FONTS.includes(view.introFont) ? view.introFont : 'page'
     };
   }
 

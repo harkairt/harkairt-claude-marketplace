@@ -6,7 +6,8 @@ description: Interview the user when they ask for an interview, ask for question
 # Interview
 
 The page shows one question at a time or all questions in a list.
-The View panel controls the page width, pane sizes, and text sizes.
+The `intro` shows above both panes.
+The View panel controls the page width, pane sizes, text sizes, and the intro font.
 Copy answers puts numbered answers on the clipboard.
 Do not read `interview.html` or `template.html`. They are large. The scripts read them.
 
