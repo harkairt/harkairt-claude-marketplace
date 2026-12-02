@@ -1,6 +1,6 @@
 {
   "name": "playground",
-  "version": "0.1.0",
-  "description": "A playground for mod experiments. Each experiment is its own hooks module. The UI showcase (/showcase) marks every UI site the desktop app lets a mod draw into, each with a ✦ and the site name, and each switchable from a control pane.",
+  "version": "0.2.0",
+  "description": "A playground for mod experiments. The UI showcase (/showcase) marks every UI site the desktop app lets a mod draw into, each with a ✦ and the site name, and each switchable from a control pane. The Controls experiment (/controls) shows the interactive elements: a mood Select and a Run tests button with a Progress in the band, an Input, Ask Claude, ui.ask and a hover card in a pane, an animated Client gauge beside the prompt, and a Fix it button on failed Bash rows.",
   "types": "./types/index.d.ts"
 }

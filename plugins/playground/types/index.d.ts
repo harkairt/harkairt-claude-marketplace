@@ -7,6 +7,8 @@ declare module 'claude-code' {
       lastEvent: string
       branch: string
       durations: Record<string, number>
+      mood: string
+      run: { state: 'idle' | 'running' | 'ok' | 'failed'; detail: string }
     }
   }
 }

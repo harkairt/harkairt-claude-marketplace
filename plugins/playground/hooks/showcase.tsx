@@ -1,35 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { Register, StateDollar, ThemeSetArgs } from 'claude-code'
 
+import { isOn, MARK, SITES } from './sites'
+import type { Dollar, SiteId } from './sites'
+
 const PANE = 'showcase'
 const TITLE = 'Showcase'
-const MARK = '✦'
 const LONG_MESSAGE = 2000
 const KEPT_DURATIONS = 100
-
-const SITES = [
-  { id: 'AbovePrompt', what: 'band row: git branch and tool calls' },
-  { id: 'BesidePrompt', what: 'gauge of tool calls this turn' },
-  { id: 'ContextMenu', what: 'right-click rows: quote, explain code' },
-  { id: 'ToolUse', what: 'card under Bash rows: command, time, result' },
-  { id: 'ToolResult', what: 'line under Bash results: output lines' },
-  { id: 'ToolGroup', what: 'line under folded tool groups: call count' },
-  { id: 'UserMessage', what: 'folds a message over 2000 chars' },
-  { id: 'AssistantMessage', what: 'marker above the first block of a reply' },
-  { id: 'CommandOutput', what: '/showcase output drawn as a tree' },
-  { id: 'AskUserQuestion', what: 'header row above the question card' },
-  { id: 'AgentRow', what: 'tokens and cost on subagent rows' },
-  { id: 'SessionMode', what: 'adds a mode label' },
-  { id: 'PromptHint', what: 'adds to the hint line' },
-  { id: 'Spinner', what: 'marks the working word' },
-  { id: 'Backdrop', what: 'theme scene behind the chat (off by default)' },
-  { id: 'Toast', what: 'toast when a Bash call fails' },
-  { id: 'Status', what: 'status line with the tool call count' },
-] as const
-
-type SiteId = (typeof SITES)[number]['id']
-
-const OFF_BY_DEFAULT: ReadonlySet<string> = new Set(['Backdrop'])
 
 const enabled = atom({ plugin: 'playground', key: 'enabled' } as const, {})
 const toolCalls = atom({ plugin: 'playground', key: 'toolCalls' } as const, 0)
@@ -52,10 +30,6 @@ const SCENE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" p
 
 const LOOK: ThemeSetArgs = {
   backdrop: { scene: 'showcase', glass: { blur: 12, opacity: 0.6 } },
-}
-
-function isOn(map: Record<string, boolean>, id: SiteId): boolean {
-  return map[id] ?? !OFF_BY_DEFAULT.has(id)
 }
 
 function firstWord(input: unknown): string {
@@ -83,26 +57,24 @@ async function isSiteOn($: StateDollar, id: SiteId): Promise<boolean> {
   return isOn(await read($, enabled), id)
 }
 
-export const register: Register = on => {
-  on('session.start', async ($, e, next) => {
-    await update($, lastEvent, () => 'session.start')
-    await $.command.register({
-      name: 'showcase',
-      description: 'Open the UI showcase control pane',
-    })
-    void $.ui.open({ id: PANE, title: TITLE, placement: 'widget' })
-    void (async () => {
-      const run = await $.process.run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: e.cwd })
-      const name = run.exitCode === 0 ? run.stdout.trim() : ''
-      await update($, branch, () => name)
-    })().catch(() => undefined)
-    if (await isSiteOn($, 'Backdrop')) {
-      void $.theme.set(LOOK)
-    }
+export async function startShowcase($: Dollar, cwd: string): Promise<void> {
+  await update($, lastEvent, () => 'session.start')
+  await $.command.register({
+    name: 'showcase',
+    description: 'Open the UI showcase control pane',
+  })
+  void $.ui.open({ id: PANE, title: TITLE, placement: 'widget' })
+  void (async () => {
+    const run = await $.process.run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd })
+    const name = run.exitCode === 0 ? run.stdout.trim() : ''
+    await update($, branch, () => name)
+  })().catch(() => undefined)
+  if (await isSiteOn($, 'Backdrop')) {
+    void $.theme.set(LOOK)
+  }
+}
 
-    return next(e)
-  }).catch(($, e, next) => next(e))
-
+export const registerShowcase: Register = on => {
   on('command.run', { command: 'showcase' }, async $ => {
     await update($, lastEvent, () => '/showcase')
     await $.ui.open({ id: PANE, title: TITLE })
