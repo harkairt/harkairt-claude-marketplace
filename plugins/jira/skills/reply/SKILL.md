@@ -32,7 +32,20 @@ JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/reply/scripts/re
 EOF
 ```
 
-The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. A blank line starts a new paragraph. A single newline is a line break. The text is plain: no Markdown formatting.
+The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. A blank line starts a new paragraph. A single newline is a line break. The text is plain: no Markdown formatting. The only exception is the mention token.
+
+### Mentions
+
+To mention a person, write `@[Display Name](accountId)`. The script changes the token into a Jira mention, and Jira notifies the person. Example:
+
+```text
+Thanks @[Krisztian Benda](63a1e05c6ad11358a0968d38), I fixed it.
+```
+
+- Get the accountId from Jira. First use the accountId of the assignee, the reporter or a comment author on the card. Else look it up by name or email with the Atlassian MCP operation `lookupJiraAccountId`. If it is not a tool in your list, call `discover`, then `executeRead` with `name: "lookupJiraAccountId"` and `inputs: {query: "<name or email>"}`.
+- Never guess an accountId. If you cannot find it, ask the user.
+- An accountId has only letters, digits, `:` and `-`. Example: `712020:9ff3c1f1-b1dc-48b7-97eb-42b3c3a6bccf`. If the id has other characters, the token stays plain text and nobody gets a notification.
+- A plain `@Name` stays plain text. It does not notify the person.
 
 ## 4. Report
 

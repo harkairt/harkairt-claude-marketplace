@@ -165,12 +165,46 @@ reply MHA-7 999 "ok"
 check "failed read exits non-zero with status and body" '[ "$CODE" != 0 ] && grep -q 404 "$ERR" && grep -q "Comment not found" "$ERR"'
 check "failed read posts nothing" '[ ! -e "$FAKE_DIR/args" ] && [ ! -s "$OUT" ]'
 
+KB='{"type":"mention","attrs":{"id":"63a1e05c6ad11358a0968d38","text":"@Krisztian Benda"}}'
+AN='{"type":"mention","attrs":{"id":"712020:9ff3c1f1-b1dc-48b7-97eb-42b3c3a6bccf","text":"@Ann Nagy"}}'
+t() { printf '{"type":"text","text":"%s"}' "$1"; }
+doc() { printf '{"parentId":123,"body":{"type":"doc","version":1,"content":[%s]}}' "$1"; }
+p() { local IFS=,; printf '{"type":"paragraph","content":[%s]}' "$*"; }
+HB='{"type":"hardBreak"}'
+MENTION_MID='Test via reply: @[Krisztian Benda](63a1e05c6ad11358a0968d38) (please ignore)'
+MENTION_MID_DOC="$(doc "$(p "$(t 'Test via reply: ')" "$KB" "$(t ' (please ignore)')")")"
+MENTION_BREAKS='Hi @[Krisztián Benda](63a1e05c6ad11358a0968d38),
+@[Ann Nagy](712020:9ff3c1f1-b1dc-48b7-97eb-42b3c3a6bccf) see
+
+@[Krisztian Benda](63a1e05c6ad11358a0968d38)'
+KB_ACCENT='{"type":"mention","attrs":{"id":"63a1e05c6ad11358a0968d38","text":"@Krisztián Benda"}}'
+MENTION_BREAKS_DOC="$(doc "$(p "$(t 'Hi ')" "$KB_ACCENT" "$(t ',')" "$HB" "$AN" "$(t ' see')"),$(p "$KB")")"
+
+echo "# mentions"
+new_case mention
+reply MHA-7 123 "$MENTION_MID"
+check "a mention mid-sentence is a mention node between text nodes" 'expect_body "$MENTION_MID_DOC"'
+reply MHA-7 123 'cc @[Krisztian Benda](63a1e05c6ad11358a0968d38) and @[Ann Nagy](712020:9ff3c1f1-b1dc-48b7-97eb-42b3c3a6bccf)!'
+check "two mentions in one paragraph" 'expect_body "$(doc "$(p "$(t "cc ")" "$KB" "$(t " and ")" "$AN" "$(t "!")")")"'
+reply MHA-7 123 - <<< "$MENTION_BREAKS"
+check "mentions across a hard break and a paragraph break" 'expect_body "$MENTION_BREAKS_DOC"'
+reply MHA-7 123 'hi @[Ann Nagy](bad id!) and @[Ann Nagy]() ok'
+check "a token with an invalid id stays literal text" 'expect_body "$(doc "$(p "$(t "hi @[Ann Nagy](bad id!) and @[Ann Nagy]() ok")")")"'
+reply MHA-7 123 'mail me @ home [x](y) or @Ann'
+check "plain text without tokens is one text node" 'expect_body "$(doc "$(p "$(t "mail me @ home [x](y) or @Ann")")")"'
+
 echo "# without jq, python3 does the JSON"
 new_case python
 TOOLS_PATH="$WORK/nojq"
 reply MHA-7 "https://jira.invalid/browse/MHA-7?focusedCommentId=123" - < <(printf 'Hi Ann,\n\nline one\nline two\n')
 check "python3 builds the same body" 'expect_body "{\"parentId\":123,\"body\":$MULTI_DOC}"'
 check "python3 reads the new id" '[ "$(cat "$OUT")" = "[MHA-7 💬 555](https://jira.invalid/browse/MHA-7?focusedCommentId=555)" ]'
+reply MHA-7 123 "$MENTION_MID"
+check "python3 builds a mention mid-sentence" 'expect_body "$MENTION_MID_DOC"'
+reply MHA-7 123 - <<< "$MENTION_BREAKS"
+check "python3 builds mentions across breaks" 'expect_body "$MENTION_BREAKS_DOC"'
+reply MHA-7 123 'hi @[Ann Nagy](bad id!) ok'
+check "python3 keeps an invalid token literal" 'expect_body "$(doc "$(p "$(t "hi @[Ann Nagy](bad id!) ok")")")"'
 respond 201 '{"id":"556","body":{}}'
 reply MHA-7 123 "ok"
 check "python3 notices a missing parentId" '[ "$CODE" != 0 ] && grep -qF "focusedCommentId=556)" "$ERR"'
