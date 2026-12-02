@@ -22,7 +22,7 @@ The user creates the token at https://id.atlassian.com/manage-profile/security/a
 
 A reply is public to everyone on the card. Show the user the exact final text with its links and mentions, the card key and the parent comment (author and first words). If the given comment is a reply, name its root as the parent: the reply goes there. Post only after a clear yes to that exact text. A change to the text needs a new yes.
 
-For each mention, get the accountId of the person from Jira. First use the accountId of the assignee, the reporter or a comment author on the card. Else look it up by name or email with the Atlassian MCP operation `lookupJiraAccountId`. If it is not a tool in your list, call `discover`, then `executeRead` with `name: "lookupJiraAccountId"` and `inputs: {query: "<name or email>"}`. If you cannot find the accountId, ask the user. Never guess one.
+For each mention, get the accountId of the person from Jira. First use the accountId of the assignee, the reporter or a comment author on the card. Else look it up by name or email: call the Atlassian MCP tool `executeRead` with `name: "lookupJiraAccountId"`, `cloudId: "<host>"` (top-level, not in `inputs`) and `inputs: {query: "<name or email>"}`. Use the accountId only when exactly one active person matches. If you cannot find the accountId, ask the user. Never guess one.
 
 ## 3. Post the plain version
 
@@ -44,16 +44,16 @@ The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the comman
 
 ## 4. Add the links and mentions
 
-Edit the new reply with the Atlassian MCP tool `addOrEditJiraIssueComment`: `issueIdOrKey: "<KEY>"`, `commentId: "<id>"`, and `commentBody` set to the full approved text in Markdown. The edit replaces the whole body.
+Edit the new reply with the Atlassian MCP tool `addOrEditJiraIssueComment`: `cloudId: "<host>"`, `issueIdOrKey: "<KEY>"`, `commentId: "<id>"`, and `commentBody` set to the full approved text. The edit replaces the whole body.
 
-- A link is `[text](url)`.
-- A mention: Markdown cannot hold a mention. Before the edit, get the HTML shape of a mention with `executeRead`, `name: "getContentFormatGuide"`, `inputs: {toolName: "addOrEditJiraIssueComment"}`. Then send the full text in that HTML with `contentFormat: "html"`.
+- Without a mention: send Markdown. A link is `[text](url)`.
+- With a mention: Markdown cannot hold a mention, so send the whole body as HTML with `contentFormat: "html"`. A paragraph is `<p>…</p>`, a link is `<a href="url">text</a>`, and a mention is `<span data-type="mention" data-user-id="<accountId>">@Display Name</span>`. For other shapes, call `executeRead` with `name: "getContentFormatGuide"`, `cloudId: "<host>"` and `inputs: {toolName: "addOrEditJiraIssueComment"}`.
 
 If the edit fails, the plain reply stays on the card. Tell the user, with the link from step 3. Do not post again.
 
 ## 5. Check the thread
 
-Read the comments of the card with `listJiraIssueComments` (`orderBy: "-created"`) and find comment `<id>`. Its `parentId` must be the parent from step 3. If the `parentId` is gone, tell the user that the edit moved the reply out of the thread. Do not post again.
+Read the comments of the card with `listJiraIssueComments` (`orderBy: "-created"`, `view: "full"`, `responseContentFormat: "html"`) and find comment `<id>`. Its `parentId` must be the parent from step 3. If the `parentId` is gone, tell the user that the edit moved the reply out of the thread. Do not post again.
 
 ## 6. Report
 
