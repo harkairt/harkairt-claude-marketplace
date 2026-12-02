@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -u
+
+DATA="${JIRA_DATA:?set JIRA_DATA to the data directory of the jira plugin}"
+USAGE="usage: reply.sh <KEY> <parent-comment-id | focusedCommentId URL> [text | -]"
+KEY="${1:?$USAGE}"
+PARENT="${2:?$USAGE}"
+case "$PARENT" in
+  *focusedCommentId=*) PARENT="${PARENT#*focusedCommentId=}"; PARENT="${PARENT%%[!0-9]*}" ;;
+esac
+[[ "$PARENT" =~ ^[0-9]+$ ]] || { echo "the parent must be a comment id or a focusedCommentId link: $2" >&2; exit 2; }
+
+. "$DATA/credentials.env"
+: "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"
+: "${JIRA_API_TOKEN:?set JIRA_API_TOKEN in credentials.env}"
+: "${JIRA_BASE:?set JIRA_BASE in credentials.env}"
+
+if [ "${3:--}" = - ]; then TEXT="$(cat)"; else TEXT="$3"; fi
+[ -n "${TEXT//[[:space:]]/}" ] || { echo "the reply text is empty" >&2; exit 2; }
+
+TMP="$(mktemp)"
+trap 'rm -f "$TMP"' EXIT
+
+build_body() {
+  if command -v jq > /dev/null; then
+    jq -n --argjson parent "$PARENT" --arg text "$TEXT" '
+      def para: {type: "paragraph", content: (split("\n") | map([{type: "hardBreak"}, {type: "text", text: .}]) | add | .[1:])};
+      {parentId: $parent, body: {type: "doc", version: 1,
+        content: [$text | sub("^\\s+"; "") | sub("\\s+$"; "") | splits("\n[ \t]*(\n[ \t]*)+") | para]}}'
+  else
+    python3 -I -c '
+import json, re, sys
+def para(p):
+    content = []
+    for line in p.split("\n"):
+        content += [{"type": "hardBreak"}, {"type": "text", "text": line}]
+    return {"type": "paragraph", "content": content[1:]}
+paras = re.split(r"\n[ \t]*(?:\n[ \t]*)+", sys.argv[2].strip())
+print(json.dumps({"parentId": int(sys.argv[1]), "body": {"type": "doc", "version": 1, "content": [para(p) for p in paras]}}))
+' "$PARENT" "$TEXT"
+  fi
+}
+
+field() {
+  if command -v jq > /dev/null; then
+    jq -r --arg f "$1" '.[$f] // empty'
+  else
+    python3 -I -c 'import json, sys; v = json.load(sys.stdin).get(sys.argv[1]); print("" if v is None else v)' "$1"
+  fi
+}
+
+build_body > "$TMP" || exit 1
+
+# The token goes to curl on stdin (-K -), so it never shows in the process list.
+resp="$(printf 'user = "%s:%s"\n' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | curl -sS --max-time 30 -K - \
+  -X POST -H "Content-Type: application/json" -H "Accept: application/json" \
+  --data-binary "@$TMP" -w '\n%{http_code}' \
+  "$JIRA_BASE/rest/api/3/issue/$KEY/comment")" || exit 1
+code="${resp##*$'\n'}"
+body="${resp%$'\n'*}"
+case "$code" in
+  2??) ;;
+  *) printf 'Jira answered HTTP %s:\n%s\n' "$code" "$body" >&2; exit 1 ;;
+esac
+
+id="$(field id <<< "$body")"
+link="[$KEY 💬 $id]($JIRA_BASE/browse/$KEY?focusedCommentId=$id)"
+if [ -z "$(field parentId <<< "$body")" ]; then
+  printf 'Jira ignored parentId and created a top-level comment, not a reply: %s\n' "$link" >&2
+  exit 3
+fi
+printf '%s\n' "$link"

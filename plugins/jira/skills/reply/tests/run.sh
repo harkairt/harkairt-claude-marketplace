@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$HERE/../scripts/reply.sh"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKE_DIR/args"
+cat > "$FAKE_DIR/stdin"
+with_code=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --data-binary) cp "${2#@}" "$FAKE_DIR/body"; shift ;;
+    -w) with_code=1; shift ;;
+  esac
+  shift
+done
+cat "$FAKE_DIR/response"
+[ "$with_code" = 1 ] && printf '\n%s' "$(cat "$FAKE_DIR/code")"
+exit 0
+FAKE
+chmod +x "$WORK/bin/curl"
+
+PASS=0
+FAIL=0
+
+new_case() {
+  CASE="$WORK/$1"
+  export FAKE_DIR="$CASE/fake" JIRA_DATA="$CASE/data"
+  mkdir -p "$FAKE_DIR" "$JIRA_DATA"
+  printf 'JIRA_EMAIL=t@example.com\nJIRA_API_TOKEN=s3cr3t-token\nJIRA_BASE=https://jira.invalid\n' > "$JIRA_DATA/credentials.env"
+  respond 201 '{"id":"555","parentId":"123","body":{}}'
+}
+
+respond() {
+  printf '%s' "$1" > "$FAKE_DIR/code"
+  printf '%s' "$2" > "$FAKE_DIR/response"
+}
+
+mkdir -p "$WORK/nojq"
+for tool in bash cat cp mktemp rm; do ln -s "$(command -v "$tool")" "$WORK/nojq/$tool"; done
+ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$WORK/nojq/python3"
+
+reply() {
+  OUT="$CASE/out" ERR="$CASE/err"
+  PATH="$WORK/bin:${TOOLS_PATH:-$PATH}" "$BASH" "$SCRIPT" "$@" > "$OUT" 2> "$ERR"
+  CODE=$?
+}
+
+sent() { jq -cS . "$FAKE_DIR/body"; }
+expect_body() { [ "$(sent)" = "$(jq -cS . <<< "$1")" ]; }
+
+check() {
+  local name="$1" cond="$2"
+  if eval "$cond"; then
+    PASS=$((PASS + 1)); echo "ok   $name"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL $name"
+    sed 's/^/     out | /' "$OUT" 2>/dev/null
+    sed 's/^/     err | /' "$ERR" 2>/dev/null
+    sed 's/^/     body| /' "$FAKE_DIR/body" 2>/dev/null
+  fi
+}
+
+echo "# one-line reply"
+new_case one
+reply MHA-7 123 "Thanks, done."
+check "exits 0" '[ "$CODE" = 0 ]'
+check "posts to the comment endpoint of the card" 'grep -qx "https://jira.invalid/rest/api/3/issue/MHA-7/comment" "$FAKE_DIR/args"'
+check "sends parentId and an ADF paragraph" 'expect_body "{\"parentId\":123,\"body\":{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Thanks, done.\"}]}]}}"'
+check "prints a link to the new comment" '[ "$(cat "$OUT")" = "[MHA-7 💬 555](https://jira.invalid/browse/MHA-7?focusedCommentId=555)" ]'
+
+MULTI_DOC='{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Hi Ann,"}]},{"type":"paragraph","content":[{"type":"text","text":"line one"},{"type":"hardBreak"},{"type":"text","text":"line two"}]}]}'
+
+echo "# text from stdin with paragraphs and line breaks"
+new_case stdin
+reply MHA-7 123 - < <(printf 'Hi Ann,\n\n\nline one\nline two\n')
+check "dash reads stdin: blank lines split paragraphs, a newline is a hardBreak" 'expect_body "{\"parentId\":123,\"body\":$MULTI_DOC}"'
+reply MHA-7 123 < <(printf 'Hi Ann,\n\nline one\nline two')
+check "missing text argument reads stdin" 'expect_body "{\"parentId\":123,\"body\":$MULTI_DOC}"'
+
+echo "# parent as a link"
+new_case url
+reply MHA-7 "https://jira.invalid/browse/MHA-7?focusedCommentId=123&page=x" "ok"
+check "focusedCommentId link gives the parent id" '[ "$(jq .parentId "$FAKE_DIR/body")" = 123 ]'
+
+echo "# bad input sends nothing"
+new_case bad
+reply MHA-7 abc "ok"
+check "non-numeric parent fails" '[ "$CODE" != 0 ] && grep -q "parent" "$ERR"'
+check "non-numeric parent sends no request" '[ ! -e "$FAKE_DIR/args" ]'
+reply MHA-7 123 - < <(printf '\n  \n')
+check "empty text fails without a request" '[ "$CODE" != 0 ] && [ ! -e "$FAKE_DIR/args" ]'
+
+echo "# Jira rejects the request"
+new_case http
+respond 404 '{"errorMessages":["Issue does not exist"]}'
+reply MHA-7 123 "ok"
+check "non-2xx fails" '[ "$CODE" != 0 ]'
+check "non-2xx prints status and body to stderr" 'grep -q 404 "$ERR" && grep -q "Issue does not exist" "$ERR"'
+check "non-2xx prints no link" '[ ! -s "$OUT" ]'
+
+echo "# Jira ignores parentId"
+new_case flat
+respond 201 '{"id":"556","body":{}}'
+reply MHA-7 123 "ok"
+check "response without parentId fails" '[ "$CODE" != 0 ] && [ ! -s "$OUT" ]'
+check "says a top-level comment was created, with its link" 'grep -qi "top-level" "$ERR" && grep -qF "https://jira.invalid/browse/MHA-7?focusedCommentId=556" "$ERR"'
+
+echo "# the token stays secret"
+new_case secret
+reply MHA-7 123 "ok"
+check "token is not on the curl command line" '! grep -q s3cr3t "$FAKE_DIR/args"'
+check "token goes to curl on stdin" 'grep -q s3cr3t "$FAKE_DIR/stdin"'
+respond 401 'unauthorized'
+reply MHA-7 123 "ok"
+check "token is not in the output of a failure" '! grep -q s3cr3t "$OUT" "$ERR"'
+
+echo "# without jq, python3 does the JSON"
+new_case python
+TOOLS_PATH="$WORK/nojq"
+reply MHA-7 "https://jira.invalid/browse/MHA-7?focusedCommentId=123" - < <(printf 'Hi Ann,\n\nline one\nline two\n')
+check "python3 builds the same body" 'expect_body "{\"parentId\":123,\"body\":$MULTI_DOC}"'
+check "python3 reads the new id" '[ "$(cat "$OUT")" = "[MHA-7 💬 555](https://jira.invalid/browse/MHA-7?focusedCommentId=555)" ]'
+respond 201 '{"id":"556","body":{}}'
+reply MHA-7 123 "ok"
+check "python3 notices a missing parentId" '[ "$CODE" != 0 ] && grep -qF "focusedCommentId=556)" "$ERR"'
+unset TOOLS_PATH
+
+echo
+echo "passed: $PASS, failed: $FAIL"
+[ "$FAIL" -eq 0 ]

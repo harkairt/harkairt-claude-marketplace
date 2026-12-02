@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.36",
+  "version": "1.0.37",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -18,7 +18,7 @@
     {
       "name": "jira",
       "source": "./plugins/jira",
-      "description": "A plugin for Jira Cloud work with an API token from <plugin data folder>/credentials.env. Skills: /watch."
+      "description": "A plugin for Jira Cloud work with an API token from <plugin data folder>/credentials.env. Skills: /watch, /reply."
     },
     {
       "name": "caffeinate-claude",
