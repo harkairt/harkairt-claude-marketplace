@@ -2,9 +2,13 @@
 set -u
 
 DATA="${JIRA_DATA:?set JIRA_DATA to the data directory of the jira plugin}"
-USAGE="usage: watch.sh <project> [ack <KEY> | pending | tracked | titles]"
+USAGE="usage: track.sh <live|watch> <project> [ack <KEY> | pending | tracked | titles | tree]"
+SELF="${BASH_SOURCE[0]}"
+MODE="${1:?$USAGE}"
+case "$MODE" in live|watch) ;; *) echo "$USAGE"; exit 1 ;; esac
+shift
 PROJECT="${1:?$USAGE}"
-PROJ_DIR="$DATA/watch/projects/$PROJECT"
+PROJ_DIR="$DATA/$MODE/projects/$PROJECT"
 CARDS_FILE="$PROJ_DIR/cards.txt"
 STATE_DIR="$PROJ_DIR/state"
 SNAP="$STATE_DIR/cards.snapshot"
@@ -12,6 +16,9 @@ QSNAP="$STATE_DIR/queries.snapshot"
 PENDING_DIR="$STATE_DIR/pending"
 SUB_DIR="$STATE_DIR/subtasks"
 Q_DIR="$STATE_DIR/queries"
+TREE="$STATE_DIR/tree"
+PENDING_EVENT=SUBTASK
+[ "$MODE" = watch ] && PENDING_EVENT=CHILD
 
 mkdir -p "$STATE_DIR" "$PENDING_DIR" "$SUB_DIR" "$Q_DIR"
 
@@ -157,10 +164,10 @@ pending_events() {
     key="$(basename "$f")"
     read -r parent epoch tries < "$f"
     if [ "$tries" -eq 0 ] || { [ "$tries" -lt 3 ] && [ $((now - epoch)) -ge "$RETRY_AFTER" ]; }; then
-      echo "SUBTASK PENDING: $parent $key (try $((tries + 1)))"
+      echo "$PENDING_EVENT PENDING: $parent $key (try $((tries + 1)))"
       printf '%s %s %s\n' "$parent" "$now" $((tries + 1)) > "$f"
     elif [ "$tries" -eq 3 ] && [ $((now - epoch)) -ge "$RETRY_AFTER" ]; then
-      echo "SUBTASK STUCK: $parent $key"
+      echo "$PENDING_EVENT STUCK: $parent $key"
       printf '%s %s 99\n' "$parent" "$now" > "$f"
     fi
   done
@@ -168,6 +175,10 @@ pending_events() {
 }
 
 tracked_keys() {
+  if [ "$MODE" = watch ]; then
+    [ -f "$TREE" ] && awk '{print $1}' "$TREE" | sort -u
+    return 0
+  fi
   {
     [ -f "$SNAP" ] && strip_flag < "$SNAP"
     for f in "$SUB_DIR"/*.known; do
@@ -200,21 +211,25 @@ unmatched() {
   return 0
 }
 
-search_keys() {
+search_rows() {
   found=""
   token=""
   while true; do
-    page="$(search "$1" "summary" "$token")"
+    page="$(search "$1" "$3" "$token")"
     rc=$?
     [ "$rc" = 2 ] && { printf '%s\n' "$page"; return 2; }
     [ "$rc" != 0 ] && return 1
-    found+="$(echo "$page" | jq -r '.issues[].key')"$'\n'
-    [ -n "${2:-}" ] && [ "$(printf '%s' "$found" | grep -c .)" -gt "$2" ] && break
+    found+="$(echo "$page" | jq -r "$4")"$'\n'
+    [ -n "$2" ] && [ "$(printf '%s' "$found" | grep -c .)" -gt "$2" ] && break
     [ "$(echo "$page" | jq -r '.isLast // false')" = true ] && break
     token="$(echo "$page" | jq -r '.nextPageToken // empty')"
     [ -z "$token" ] && break
   done
   printf '%s' "$found" | grep -v '^$' | sort -u
+}
+
+search_keys() {
+  search_rows "$1" "${2:-}" summary '.issues[].key'
 }
 
 query_jql() {
@@ -278,6 +293,106 @@ query_events() {
     rm -f "$Q_DIR/$id".*
     [ -n "$old" ] && unmatched "$line" "$old"
   done
+  return 0
+}
+
+watch_jql() {
+  jql="watcher = currentUser() AND statusCategory != Done"
+  [ -n "${JIRA_PROJECT:-}" ] && jql="project = $JIRA_PROJECT AND $jql"
+  echo "$jql"
+}
+
+live_keys() {
+  [ -d "$DATA/live/projects/$PROJECT" ] || return 0
+  JIRA_DATA="$DATA" bash "$SELF" live "$PROJECT" tracked
+}
+
+parent_rows() {
+  search_rows "key in ($(echo "$1" | paste -sd, -))" "" parent '.issues[] | "\(.key) \(.fields.parent.key // "-")"'
+}
+
+build_tree() {
+  awk -v M="$(echo "$1" | paste -sd, -)" -v S="$(echo "$2" | paste -sd, -)" '
+    BEGIN {
+      n = split(M, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") m[a[i]] = 1
+      n = split(S, b, ","); for (i = 1; i <= n; i++) if (b[i] != "") s[b[i]] = 1
+    }
+    NF == 2 { par[$1] = $2 }
+    END {
+      for (k in m) {
+        t[k] = 1
+        p = par[k]; d = 0
+        while (p != "" && p != "-" && d++ < 50) { if (!(p in s)) t[p] = 1; p = par[p] }
+      }
+      for (k in t) {
+        p = par[k]; d = 0
+        while ((p in s) && d++ < 50) p = par[p]
+        if (p == "") p = "-"
+        print k, ((k in m) ? "matched" : "implicit"), p
+      }
+    }' "$3" | sort
+}
+
+watch_events() {
+  jql="$(watch_jql)"
+  base="$STATE_DIR/query"
+  matches="$(search_keys "$jql" "$MAX_MATCHES")"
+  rc=$?
+  if [ "$rc" = 2 ]; then
+    once "$base.err" "QUERY ERROR: $jql: $(echo "$matches" | jq -r '(.errorMessages // []) | join("; ")' 2>/dev/null)"
+    return 0
+  fi
+  [ "$rc" != 0 ] && return 0
+  rm -f "$base.err"
+  n="$(printf '%s\n' "$matches" | grep -c .)"
+  if [ "$n" -gt "$MAX_MATCHES" ]; then
+    [ -f "$base.broad" ] || echo "QUERY TOO BROAD: $jql (${n}+ cards, limit $MAX_MATCHES)"
+    touch "$base.broad"
+    return 0
+  fi
+  rm -f "$base.broad"
+  skip="$(live_keys)"
+  matches="$(setdiff "$matches" "$skip")"
+  : > "$STATE_DIR/parents"
+  frontier="$matches"
+  fetched=""
+  while [ -n "$frontier" ]; do
+    rows="$(parent_rows "$frontier")" || return 0
+    printf '%s\n' "$rows" >> "$STATE_DIR/parents"
+    fetched+="$frontier"$'\n'
+    frontier="$(setdiff "$(printf '%s\n' "$rows" | awk '$2 != "-" {print $2}' | sort -u)" "$fetched")"
+  done
+  build_tree "$matches" "$skip" "$STATE_DIR/parents" > "$TREE.new"
+  [ -f "$TREE" ] || : > "$TREE"
+  now="$(date +%s)"
+  added=""
+  while read -r key role parent; do
+    [ -z "$key" ] && continue
+    old="$(awk -v k="$key" '$1 == k {print $3}' "$TREE")"
+    if [ "$parent" = "-" ]; then
+      if [ -z "$old" ]; then
+        added+="$key "
+      elif [ -f "$PENDING_DIR/$key" ]; then
+        rm -f "$PENDING_DIR/$key"
+        added+="$key "
+      fi
+    elif [ "$parent" != "$old" ]; then
+      printf '%s %s 0\n' "$parent" "$now" > "$PENDING_DIR/$key"
+    fi
+  done < "$TREE.new"
+  gone="$(setdiff "$(awk '{print $1}' "$TREE")" "$(awk '{print $1}' "$TREE.new")")"
+  for key in $gone; do rm -f "$PENDING_DIR/$key"; done
+  to_live="$(printf '%s\n' "$gone" | grep -xFf <(printf '%s\n' "$skip") | grep -v '^$' | tr '\n' ' ')"
+  removed="$(setdiff "$gone" "$skip" | tr '\n' ' ')"
+  mv "$TREE.new" "$TREE"
+  [ -n "$added" ] && echo "CARDS ADDED: ${added% }"
+  [ -n "$removed" ] && echo "CARDS REMOVED: ${removed% }"
+  [ -n "$to_live" ] && echo "CARDS IN LIVE: ${to_live% }"
+  return 0
+}
+
+role_of() {
+  [ "$MODE" = watch ] && [ -f "$TREE" ] && awk -v k="$1" '$1 == k {print $2}' "$TREE"
   return 0
 }
 
@@ -363,7 +478,13 @@ process_history() {
 title_of() {
   assignee="$(echo "$2" | jq -r '.fields.assignee.accountId // ""')"
   prefix=""
-  [ "$assignee" = "$MY_ID" ] && prefix+="🫡 "
+  case "$4:$([ "$assignee" = "$MY_ID" ] && echo mine)" in
+    matched:mine) prefix+="◉ " ;;
+    matched:) prefix+="● " ;;
+    implicit:mine) prefix+="◎ " ;;
+    implicit:) prefix+="○ " ;;
+    *:mine) prefix+="🫡 " ;;
+  esac
   [ "$assignee" != "$MY_ID" ] && [ "$3" = 1 ] && prefix+="🫥 "
   printf '%s%s - %s\n' "$prefix" "$1" "$(echo "$2" | jq -r '.fields.summary // ""')"
 }
@@ -372,7 +493,9 @@ process_title() {
   key="$1"
   file="$STATE_DIR/$key.title"
   json="$(api "/rest/api/3/issue/$key?fields=summary,assignee")" || return 0
-  title="$(title_of "$key" "$json" "$2")"
+  role="$(role_of "$key")"
+  title="$(title_of "$key" "$json" "$2" "$role")"
+  printf '%s\n' "$role" > "$STATE_DIR/$key.role"
   [ -f "$file" ] && [ "$(cat "$file")" = "$title" ] && return 0
   printf '%s\n' "$title" > "$file"
   out+="TITLE $key: $title"$'\n'
@@ -389,7 +512,8 @@ poll_cards() {
   changed="$(echo "$res" | jq -r '.issues[].key')"
   todo=""
   for key in $keys; do
-    if [ ! -f "$STATE_DIR/$key.seen" ] || [ ! -f "$STATE_DIR/$key.hist" ] || [ ! -f "$STATE_DIR/$key.title" ] || echo "$changed" | grep -qx "$key"; then
+    if [ ! -f "$STATE_DIR/$key.seen" ] || [ ! -f "$STATE_DIR/$key.hist" ] || [ ! -f "$STATE_DIR/$key.title" ] || echo "$changed" | grep -qx "$key" \
+      || [ "$(role_of "$key")" != "$(cat "$STATE_DIR/$key.role" 2>/dev/null)" ]; then
       todo+="$key"$'\n'
     fi
   done
@@ -428,6 +552,10 @@ case "${2:-}" in
     done
     exit 0
     ;;
+  tree)
+    [ "$MODE" = watch ] && [ -f "$TREE" ] && cat "$TREE"
+    exit 0
+    ;;
   "") ;;
   *)
     echo "$USAGE"
@@ -435,7 +563,7 @@ case "${2:-}" in
     ;;
 esac
 
-[ -f "$CARDS_FILE" ] || { echo "WATCHER ERROR: missing $CARDS_FILE"; exit 1; }
+[ "$MODE" = live ] && [ ! -f "$CARDS_FILE" ] && { echo "WATCHER ERROR: missing $CARDS_FILE"; exit 1; }
 
 [ -f "$DATA/credentials.env" ] && . "$DATA/credentials.env"
 [ -f "$PROJ_DIR/project.env" ] && . "$PROJ_DIR/project.env"
@@ -448,11 +576,15 @@ INTERVAL="${INTERVAL:-300}"
 INCLUDE_MINE="${INCLUDE_MINE:-1}"
 WATCH_FIELDS="${WATCH_FIELDS:-description summary status assignee priority}"
 RETRY_AFTER="${RETRY_AFTER:-600}"
-MAX_MATCHES="${MAX_MATCHES:-20}"
+DEFAULT_MAX=20
+[ "$MODE" = watch ] && DEFAULT_MAX=50
+MAX_MATCHES="${MAX_MATCHES:-$DEFAULT_MAX}"
 DONE_GRACE_DAYS="${DONE_GRACE_DAYS:-7}"
 
-[ -f "$SNAP" ] || tokens > "$SNAP"
-[ -f "$QSNAP" ] || query_lines > "$QSNAP"
+if [ "$MODE" = live ]; then
+  [ -f "$SNAP" ] || tokens > "$SNAP"
+  [ -f "$QSNAP" ] || query_lines > "$QSNAP"
+fi
 
 MY_ID=""
 until MY_ID="$(api /rest/api/3/myself | jq -r .accountId)" && [ -n "$MY_ID" ] && [ "$MY_ID" != "null" ]; do
@@ -461,11 +593,15 @@ done
 
 while true; do
   out=""
-  if cards_changed; then
-    out+="$(cards_events)"$'\n'
+  if [ "$MODE" = live ]; then
+    if cards_changed; then
+      out+="$(cards_events)"$'\n'
+    fi
+    out+="$(subtask_events)"$'\n'
+    out+="$(query_events)"$'\n'
+  else
+    out+="$(watch_events)"$'\n'
   fi
-  out+="$(subtask_events)"$'\n'
-  out+="$(query_events)"$'\n'
   out+="$(pending_events)"$'\n'
   poll_cards
   if [ -n "$(echo "$out" | tr -d '[:space:]')" ]; then
@@ -476,6 +612,6 @@ while true; do
   while [ "$waited" -lt "$INTERVAL" ]; do
     sleep 5
     waited=$((waited + 5))
-    cards_changed && break
+    [ "$MODE" = live ] && cards_changed && break
   done
 done
