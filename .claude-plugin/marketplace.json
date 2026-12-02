@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.35",
+  "version": "1.0.36",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -13,7 +13,12 @@
     {
       "name": "general",
       "source": "./plugins/general",
-      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /jira-watch, /open-pr-review, /interview."
+      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /interview."
+    },
+    {
+      "name": "jira",
+      "source": "./plugins/jira",
+      "description": "A plugin for Jira Cloud work with an API token from <plugin data folder>/credentials.env. Skills: /watch."
     },
     {
       "name": "caffeinate-claude",

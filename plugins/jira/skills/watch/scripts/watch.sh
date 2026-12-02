@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -u
 
-ROOT="${JIRA_WATCH_HOME:?set JIRA_WATCH_HOME to the plugin data directory}"
-USAGE="usage: jira-watch.sh <project> [ack <KEY> | pending | tracked | titles]"
+DATA="${JIRA_DATA:?set JIRA_DATA to the data directory of the jira plugin}"
+USAGE="usage: watch.sh <project> [ack <KEY> | pending | tracked | titles]"
 PROJECT="${1:?$USAGE}"
-PROJ_DIR="$ROOT/projects/$PROJECT"
+PROJ_DIR="$DATA/watch/projects/$PROJECT"
 CARDS_FILE="$PROJ_DIR/cards.txt"
 STATE_DIR="$PROJ_DIR/state"
 SNAP="$STATE_DIR/cards.snapshot"
@@ -437,7 +437,7 @@ esac
 
 [ -f "$CARDS_FILE" ] || { echo "WATCHER ERROR: missing $CARDS_FILE"; exit 1; }
 
-[ -f "$ROOT/credentials.env" ] && . "$ROOT/credentials.env"
+[ -f "$DATA/credentials.env" ] && . "$DATA/credentials.env"
 [ -f "$PROJ_DIR/project.env" ] && . "$PROJ_DIR/project.env"
 
 : "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"

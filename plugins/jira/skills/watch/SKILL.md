@@ -1,5 +1,5 @@
 ---
-name: jira-watch
+name: watch
 description: Watch Jira cards for new comments and changes without polluting the session, with one sub-session per card and per subtask. Tracks cards by key, by assignee email, or by JQL. Use when the user wants to track Jira cards, to be notified about comments or description changes, or to add or remove a tracked card or query.
 argument-hint: '<project> [card keys | emails | "JQL"...]'
 ---
@@ -8,9 +8,9 @@ This session is the host. A background script polls Jira and exits at the first 
 
 Each tracked card has one sub-session. The script decides the title of each sub-session (see "Session titles").
 
-Data lives in the home of this skill, `${CLAUDE_PLUGIN_DATA}/jira-watch`. `${CLAUDE_PLUGIN_DATA}` is the data directory of the `general` plugin, and all its skills share it. It survives plugin updates. Write no state in `${CLAUDE_PLUGIN_ROOT}`. All paths below are in the home.
+Data lives in `${CLAUDE_PLUGIN_DATA}`, the data directory of the `jira` plugin. It survives plugin updates. Write no state in `${CLAUDE_PLUGIN_ROOT}`. The `projects/...` paths below are in the home of this skill, `${CLAUDE_PLUGIN_DATA}/watch`.
 
-- `credentials.env` holds `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_BASE` (for example `https://example.atlassian.net`). All projects share it.
+- `${CLAUDE_PLUGIN_DATA}/credentials.env` holds `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_BASE` (for example `https://example.atlassian.net`). All projects and all skills of the `jira` plugin share it.
 - `projects/<project>/cards.txt` holds one entry per line. The user edits it by hand. The script ignores blank lines and lines that start with `#`. There are three kinds of line:
   - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done, and the done subtasks in their grace period (see "Done subtasks").
   - An email, for example `jane@example.com`. It tracks every card that is assigned to this person and is not done.
@@ -62,16 +62,10 @@ To track the key again, the user unarchives the session. Then the session is act
 
 `$ARGUMENTS` names the project. If it does not, ask the user.
 
-The data was in the folder of the old `jira-watch` plugin before. If `${CLAUDE_PLUGIN_DATA}/jira-watch` does not exist and `${CLAUDE_PLUGIN_DATA}/../jira-watch-harkairt-claude-marketplace` exists, copy the old folder to the home. Keep the old folder. The copy keeps the mode 600 of `credentials.env`:
+Check that `${CLAUDE_PLUGIN_DATA}/credentials.env` exists with `ls -l`. Never read it, print it or ask for the token in chat. If it is missing, give the user this command for a real terminal (not the chat box), then wait:
 
 ```bash
-/bin/cp -Rp "${CLAUDE_PLUGIN_DATA}/../jira-watch-harkairt-claude-marketplace" "${CLAUDE_PLUGIN_DATA}/jira-watch"
-```
-
-Check that `credentials.env` exists with `ls -l`. Never read it, print it or ask for the token in chat. If it is missing, give the user this command for a real terminal (not the chat box), then wait:
-
-```bash
-umask 077; mkdir -p "${CLAUDE_PLUGIN_DATA}/jira-watch"; read "e?Atlassian email: "; read -s "t?API token: "; read "b?Jira base URL: "; printf 'JIRA_EMAIL=%s\nJIRA_API_TOKEN=%s\nJIRA_BASE=%s\n' "$e" "$t" "$b" > "${CLAUDE_PLUGIN_DATA}/jira-watch/credentials.env"; unset e t b; echo; echo saved
+umask 077; mkdir -p "${CLAUDE_PLUGIN_DATA}"; read "e?Atlassian email: "; read -s "t?API token: "; read "b?Jira base URL: "; printf 'JIRA_EMAIL=%s\nJIRA_API_TOKEN=%s\nJIRA_BASE=%s\n' "$e" "$t" "$b" > "${CLAUDE_PLUGIN_DATA}/credentials.env"; unset e t b; echo; echo saved
 ```
 
 The user creates the token at https://id.atlassian.com/manage-profile/security/api-tokens.
@@ -86,22 +80,22 @@ Do this at the start and after each card event. List the sessions with `list_ses
 
 "The session of a key" in this skill always means an active session of this host (`isArchived: false`). "The archived session of a key" means a session of this host with `isArchived: true`. A session belongs to a key when its title, after its leading characters that are not letters (the prefixes, for example `🫡 `), starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). Keys always start with a letter, and prefixes have no letters. This rule applies to archived sessions too. A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
 
-Get the tracked keys with `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, and the cards that an email or a query finds. A session of a done subtask in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
+Get the tracked keys with `JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/watch/scripts/watch.sh" <project> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, and the cards that an email or a query finds. A session of a done subtask in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
 
 - A listed key in `cards.txt` without a session that is not dismissed (see "Dismissed cards"): create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
 - A session whose key is not in the `tracked` output: report it as stale (see "Removed card"). Report it once for each key per host session.
-- Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> pending`. It prints `<KEY> <PARENT>` for each subtask that waits for a session. Handle each one as a `SUBTASK PENDING` event.
-- Run `JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project> titles`. Rename each session of this host whose title differs from the title of its key with `set_session_title` (see "Session titles"). This also covers the subtask sessions that a parent session created after the `TITLE` event.
+- Run `JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/watch/scripts/watch.sh" <project> pending`. It prints `<KEY> <PARENT>` for each subtask that waits for a session. Handle each one as a `SUBTASK PENDING` event.
+- Run `JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/watch/scripts/watch.sh" <project> titles`. Rename each session of this host whose title differs from the title of its key with `set_session_title` (see "Session titles"). This also covers the subtask sessions that a parent session created after the `TITLE` event.
 
 ## 4. Start the watch
 
 Run this with Bash and `run_in_background: true`. Do not use Monitor: it stops after 30 minutes.
 
 ```bash
-JIRA_WATCH_HOME="${CLAUDE_PLUGIN_DATA}/jira-watch" "${CLAUDE_PLUGIN_ROOT}/skills/jira-watch/scripts/jira-watch.sh" <project>
+JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/watch/scripts/watch.sh" <project>
 ```
 
-The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes the home as `JIRA_WATCH_HOME`. The script notices a change of `cards.txt` within 5 seconds.
+The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. The script notices a change of `cards.txt` within 5 seconds.
 
 ## 5. On exit
 

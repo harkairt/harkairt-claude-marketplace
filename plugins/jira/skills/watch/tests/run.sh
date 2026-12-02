@@ -2,7 +2,7 @@
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT="$HERE/../scripts/jira-watch.sh"
+SCRIPT="$HERE/../scripts/watch.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -53,11 +53,12 @@ ago() {
 
 new_case() {
   CASE="$WORK/$1"
-  export FAKE_DIR="$CASE/fake" JIRA_WATCH_HOME="$CASE/home"
-  mkdir -p "$FAKE_DIR" "$JIRA_WATCH_HOME/projects/p"
-  printf 'JIRA_EMAIL=t@example.com\nJIRA_API_TOKEN=test\nJIRA_BASE=https://jira.invalid\n' > "$JIRA_WATCH_HOME/credentials.env"
-  printf 'P-1(*)\n' > "$JIRA_WATCH_HOME/projects/p/cards.txt"
-  printf 'INTERVAL=5\n' > "$JIRA_WATCH_HOME/projects/p/project.env"
+  export FAKE_DIR="$CASE/fake" JIRA_DATA="$CASE/data"
+  PROJ="$JIRA_DATA/watch/projects/p"
+  mkdir -p "$FAKE_DIR" "$PROJ"
+  printf 'JIRA_EMAIL=t@example.com\nJIRA_API_TOKEN=test\nJIRA_BASE=https://jira.invalid\n' > "$JIRA_DATA/credentials.env"
+  printf 'P-1(*)\n' > "$PROJ/cards.txt"
+  printf 'INTERVAL=5\n' > "$PROJ/project.env"
   echo '{"comments":[]}' > "$FAKE_DIR/comments-P-1.json"
 }
 
@@ -94,7 +95,7 @@ was_mine() {
 }
 
 env_set() {
-  printf '%s\n' "$1" >> "$JIRA_WATCH_HOME/projects/p/project.env"
+  printf '%s\n' "$1" >> "$PROJ/project.env"
 }
 
 run_watch() {
@@ -123,7 +124,7 @@ check() {
 
 has() { grep -qF -- "$1" "$OUT"; }
 
-known_file() { echo "$JIRA_WATCH_HOME/projects/p/state/subtasks/P-1.known"; }
+known_file() { echo "$PROJ/state/subtasks/P-1.known"; }
 
 echo "# first start with done subtasks"
 new_case first
@@ -195,7 +196,7 @@ new_case unflag
 subtasks P-2:open P-3:done:1
 run_watch
 sub ack P-2
-echo "P-1" > "$JIRA_WATCH_HOME/projects/p/cards.txt"
+echo "P-1" > "$PROJ/cards.txt"
 run_watch
 check "unflagging the parent ends tracking of done subtasks" 'has "SUBTASKS OFF: P-1: P-2 P-3" && ! sub tracked | grep -qx P-3'
 
