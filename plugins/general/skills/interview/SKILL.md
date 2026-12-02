@@ -1,6 +1,6 @@
 ---
 name: interview
-description: Interview the user when they ask for an interview, ask for questions on a page or in an artifact, or want to answer several open questions in one place.
+description: Interview the user when they ask for an interview, ask for questions on a page, or want to answer several open questions in one place.
 ---
 
 # Interview
@@ -8,6 +8,7 @@ description: Interview the user when they ask for an interview, ask for question
 The page shows one question at a time or all questions in a list.
 The View panel controls the page width, pane sizes, and text sizes.
 Copy answers puts numbered answers on the clipboard.
+Do not read `interview.html` or `template.html`. They are large. The scripts read them.
 
 ## Steps
 
@@ -19,9 +20,16 @@ Copy answers puts numbered answers on the clipboard.
    ```
 
 3. If the command gives errors, correct the JSON file and run the command again.
-4. Publish `interview.html` with the Artifact tool. Use the `survey` icon and a one-sentence description. To update the same link, publish the same path again.
-5. Give the developer the link. Tell the developer to select Copy answers and paste the text into the chat.
-6. When the pasted text starts with `Answers: ` followed by the title, read the answers by question number. Continue the task.
+4. Run this command with Bash `run_in_background`. It serves the page on 127.0.0.1 and prints one line: the URL.
+
+   ```sh
+   node "$SKILL_DIR/scripts/serve.mjs" "$SCRATCHPAD/interview.html"
+   ```
+
+5. Read the URL from the output. Open it with `mcp__Claude_Browser__preview_start` and `url`. If that tool is not available, run `open <url>`.
+6. Give the developer the URL. Tell the developer to select Copy answers and paste the text into the chat. If the clipboard is blocked, the page selects the text: the developer presses Command C.
+7. To change the questions, run step 2 again. The server reads the file on each request. The developer reloads the page.
+8. When the pasted text starts with `Answers: ` followed by the title, read the answers by question number. Continue the task.
 
 ## JSON schema
 
