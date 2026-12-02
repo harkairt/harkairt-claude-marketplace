@@ -1,0 +1,6 @@
+{
+  "name": "playground",
+  "version": "0.1.0",
+  "description": "A playground for mod experiments. Each experiment is its own hooks module. The UI showcase (/showcase) marks every UI site the desktop app lets a mod draw into, each with a ✦ and the site name, and each switchable from a control pane.",
+  "types": "./types/index.d.ts"
+}
