@@ -20,9 +20,13 @@ The user creates the token at https://id.atlassian.com/manage-profile/security/a
 
 ## 2. Get the approval
 
-A reply is public to everyone on the card. Show the user the exact text, the card key and the parent comment (author and first words). If the given comment is a reply, name its root as the parent: the reply goes there. Post only after a clear yes to that exact text. A change to the text needs a new yes.
+A reply is public to everyone on the card. Show the user the exact final text with its links and mentions, the card key and the parent comment (author and first words). If the given comment is a reply, name its root as the parent: the reply goes there. Post only after a clear yes to that exact text. A change to the text needs a new yes.
 
-## 3. Post
+For each mention, get the accountId of the person from Jira. First use the accountId of the assignee, the reporter or a comment author on the card. Else look it up by name or email with the Atlassian MCP operation `lookupJiraAccountId`. If it is not a tool in your list, call `discover`, then `executeRead` with `name: "lookupJiraAccountId"` and `inputs: {query: "<name or email>"}`. If you cannot find the accountId, ask the user. Never guess one.
+
+## 3. Post the plain version
+
+The script can set the parent, but it sends only plain text. So it posts the plain version of the approved text: the same words, with each link as its visible text and each mention as `@Display Name`.
 
 Pass the full link `https://<host>/browse/<KEY>?focusedCommentId=<id>` as `<parent>`: the script takes the base URL from it, and fails when its key is not `<KEY>`. Without the link, ask the user for it. A bare numeric comment id works only when `credentials.env` has `JIRA_BASE`. Pass the text on stdin with a quoted heredoc, so the shell changes nothing in it:
 
@@ -32,23 +36,25 @@ JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/reply/scripts/re
 EOF
 ```
 
-The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. A blank line starts a new paragraph. A single newline is a line break. The text is plain: no Markdown formatting. The only exception is the mention token.
+The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. A blank line starts a new paragraph. A single newline is a line break. The script sends all characters as literal text.
 
-### Mentions
-
-To mention a person, write `@[Display Name](accountId)`. The script changes the token into a Jira mention, and Jira notifies the person. Example:
-
-```text
-Thanks @[Krisztian Benda](63a1e05c6ad11358a0968d38), I fixed it.
-```
-
-- Get the accountId from Jira. First use the accountId of the assignee, the reporter or a comment author on the card. Else look it up by name or email with the Atlassian MCP operation `lookupJiraAccountId`. If it is not a tool in your list, call `discover`, then `executeRead` with `name: "lookupJiraAccountId"` and `inputs: {query: "<name or email>"}`.
-- Never guess an accountId. If you cannot find it, ask the user.
-- An accountId has only letters, digits, `:` and `-`. Example: `712020:9ff3c1f1-b1dc-48b7-97eb-42b3c3a6bccf`. If the id has other characters, the token stays plain text and nobody gets a notification.
-- A plain `@Name` stays plain text. It does not notify the person.
-
-## 4. Report
-
-- Exit 0: stdout is the Markdown link to the new reply. Give it to the user.
-- Exit 3: Jira ignored `parentId` and created a top-level comment. stderr has its link. Tell the user. Do not post again.
+- Exit 0: stdout is the Markdown link to the new reply, `[<KEY> 💬 <id>](https://<host>/browse/<KEY>?focusedCommentId=<id>)`. The `<id>` is the comment id of the reply. Without links or mentions, go to step 6.
+- Exit 3: Jira ignored `parentId` and created a top-level comment. stderr has its link. Tell the user. Do not post again and do not edit it.
 - Other non-zero exit: stderr has the HTTP status and the answer of Jira, a curl error, or an input error. Tell the user. After a curl error (for example a timeout), Jira can have the reply: check the card before you post again.
+
+## 4. Add the links and mentions
+
+Edit the new reply with the Atlassian MCP tool `addOrEditJiraIssueComment`: `issueIdOrKey: "<KEY>"`, `commentId: "<id>"`, and `commentBody` set to the full approved text in Markdown. The edit replaces the whole body.
+
+- A link is `[text](url)`.
+- A mention: Markdown cannot hold a mention. Before the edit, get the HTML shape of a mention with `executeRead`, `name: "getContentFormatGuide"`, `inputs: {toolName: "addOrEditJiraIssueComment"}`. Then send the full text in that HTML with `contentFormat: "html"`.
+
+If the edit fails, the plain reply stays on the card. Tell the user, with the link from step 3. Do not post again.
+
+## 5. Check the thread
+
+Read the comments of the card with `listJiraIssueComments` (`orderBy: "-created"`) and find comment `<id>`. Its `parentId` must be the parent from step 3. If the `parentId` is gone, tell the user that the edit moved the reply out of the thread. Do not post again.
+
+## 6. Report
+
+Give the user the link to the reply. Tell the user about each note on stderr, for example that the script posted under the root of the given comment.

@@ -26,42 +26,23 @@ if [ "${3:--}" = - ]; then TEXT="$(cat)"; else TEXT="$3"; fi
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 
-MENTION_RE='@\[([^\]\n]+)\]\(([A-Za-z0-9:-]+)\)'
-
 build_body() {
   if command -v jq > /dev/null; then
-    jq -n --argjson parent "$PARENT" --arg text "$TEXT" --arg re "$MENTION_RE" '
-      def txt: select(length > 0) | {type: "text", text: .};
-      def inline: . as $s
-        | reduce match($re; "g") as $m ({pos: 0, out: []};
-            .out += [($s[.pos:$m.offset] | txt),
-                     {type: "mention", attrs: {id: $m.captures[1].string, text: ("@" + $m.captures[0].string)}}]
-            | .pos = $m.offset + $m.length)
-        | .out + [$s[.pos:] | txt];
-      def para: {type: "paragraph", content: (split("\n") | map([{type: "hardBreak"}] + inline) | add | .[1:])};
+    jq -n --argjson parent "$PARENT" --arg text "$TEXT" '
+      def para: {type: "paragraph", content: (split("\n") | map([{type: "hardBreak"}, {type: "text", text: .}]) | add | .[1:])};
       {parentId: $parent, body: {type: "doc", version: 1,
         content: [$text | sub("^\\s+"; "") | sub("\\s+$"; "") | splits("\n[ \t]*(\n[ \t]*)+") | para]}}'
   else
     python3 -I -c '
 import json, re, sys
-def inline(line):
-    out, pos = [], 0
-    for m in re.finditer(sys.argv[3], line):
-        if m.start() > pos:
-            out.append({"type": "text", "text": line[pos:m.start()]})
-        out.append({"type": "mention", "attrs": {"id": m.group(2), "text": "@" + m.group(1)}})
-        pos = m.end()
-    if pos < len(line):
-        out.append({"type": "text", "text": line[pos:]})
-    return out
 def para(p):
     content = []
     for line in p.split("\n"):
-        content += [{"type": "hardBreak"}] + inline(line)
+        content += [{"type": "hardBreak"}, {"type": "text", "text": line}]
     return {"type": "paragraph", "content": content[1:]}
 paras = re.split(r"\n[ \t]*(?:\n[ \t]*)+", sys.argv[2].strip())
 print(json.dumps({"parentId": int(sys.argv[1]), "body": {"type": "doc", "version": 1, "content": [para(p) for p in paras]}}))
-' "$PARENT" "$TEXT" "$MENTION_RE"
+' "$PARENT" "$TEXT"
   fi
 }
 
