@@ -118,7 +118,7 @@ Read the output file. Each line is one event. Some events have indented lines be
 **`SUBTASK PENDING: <PARENT> <KEY> (try <n>)`**: a subtask needs a session under the session of its parent.
 1. If a session for `<KEY>` exists and was started by the parent session (`startedBy` in `list_sessions`), run `... <project> ack <KEY>`. Done.
 2. If it exists with another parent, tell the user and run `ack`.
-3. Otherwise find the session of `<PARENT>` and send it a message: start a sub-session for `<KEY>` with `start_session`, the title of `<KEY>` (see "Session titles"), and the brief from "New card". Never create the session here: the app links a session to the session that started it, and that link is the hierarchy.
+3. Otherwise find the session of `<PARENT>` and send it a message: start a sub-session for `<KEY>` with `start_session`, the title of `<KEY>` (see "Session titles"), the model and the brief from "New card". Never create the session here: the app links a session to the session that started it, and that link is the hierarchy.
 4. If `<PARENT>` has no session, create it first (see "New card") and ask it as soon as it exists.
 5. Do not run `ack` after sending. The script repeats the event after `RETRY_AFTER` seconds, up to 3 tries. A session that now exists ends the retry (step 1).
 
@@ -137,7 +137,7 @@ Read the output file. Each line is one event. Some events have indented lines be
 ## New card
 
 1. Read the card summary and description with the Atlassian tools.
-2. Start a sub-session with `start_session`. Use `initiation: "user_asked"`, because the user asked for this by adding the key. Use `context: "fresh"` and `use_worktree: false`.
+2. Start a sub-session with `start_session`. Use `initiation: "user_asked"`, because the user asked for this by adding the key. Use `context: "fresh"` and `use_worktree: false`. Use `model: "claude-opus-5-5"` (Opus 5.5), so that the sub-session does not inherit the model of the host. `start_session` ignores a model that costs more than the model of the host. So after the start, read the model of the new session with `get_session`. If it is not `claude-opus-5-5`, set it with `set_session_model`.
 3. Give the session the title of its key (see "Session titles"). Rename the session with `set_session_title` when `start_session` names it otherwise.
 4. The brief must say that the sub-session owns this card for communication and description work only, and writes no code. It reads the card, reports what the card asks, its state and open questions, and drafts messages. It never edits or comments on Jira and never sends a message without a clear yes from the user. Add the rules from `child-brief.md` when the file exists.
 5. Tell the user in one line that the card is tracked and which session handles it.
