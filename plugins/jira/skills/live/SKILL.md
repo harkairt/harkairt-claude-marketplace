@@ -30,12 +30,7 @@ If `jira:watch` runs for the same project name, it skips each card that this ski
 
 ## Title prefixes
 
-The prefix rules, in this order (see "Session titles"):
-
-1. `🫡 `: the card is assigned to the user of `credentials.env`.
-2. `🫥 `: the card was assigned to the user before, but is not now. Rule 1 wins.
-
-For example `🫡 MHA-231 - Fix login`.
+Titles in this skill have no prefix: `<KEY> - <card summary>`, for example `MHA-231 - Fix login` (see "Session titles"). A change of the summary changes the title. Older titles with `🫡 ` or `🫥 ` still match their key, and the `TITLE` event or the `titles` step removes the prefix.
 
 ## Done subtasks
 

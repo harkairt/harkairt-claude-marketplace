@@ -30,11 +30,7 @@ The user creates the token at https://id.atlassian.com/manage-profile/security/a
 
 ## Session titles
 
-The title of a sub-session is `<prefixes><KEY> - <card summary>`, for example `🫡 MHA-231 - Fix login`. A card without prefixes has the title `MHA-231 - Fix login`. The SKILL.md lists the prefixes and their order. This prefix is in both skills:
-
-- `🫥 `: the card was assigned to the user of `credentials.env` before, but is not now. Jira checks the history on the server (`assignee WAS currentUser()`), so the script reads no history for this rule.
-
-A change of the assignee or of the summary changes the title.
+The title of a sub-session is `<prefixes><KEY> - <card summary>`, for example `● MHA-231 - Fix login`. A card without prefixes has the title `MHA-231 - Fix login`. The SKILL.md says which prefixes the skill uses.
 
 The script computes the title. It is the single source of truth. The host only copies the title of the script.
 
@@ -49,7 +45,7 @@ List the sessions with `list_sessions` and `linked: true`, `include_archived: tr
 
 Keep only the sessions of this host: a session whose `startedBy` is this host, and a session whose `startedBy` is a session of this host, at any depth. Another host owns all other sessions, also when their titles match a key. If a card session that this host started is missing from the result, or the result has no archived rows while the user says that some are archived, call again without `linked` (same `include_archived` and limit rule) and apply the same filter.
 
-"The session of a key" always means an active session of this host (`isArchived: false`). "The archived session of a key" means a session of this host with `isArchived: true`. A session belongs to a key when its title, after its leading characters that are not letters (the prefixes, for example `● 🫥 `), starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). Keys always start with a letter, and prefixes have no letters. This rule applies to archived sessions too. A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
+"The session of a key" always means an active session of this host (`isArchived: false`). "The archived session of a key" means a session of this host with `isArchived: true`. A session belongs to a key when its title, after its leading characters that are not letters (the prefixes, for example `● `, or `🫡 ` in an older title), starts with the key and the next character is not a digit (`MHA-23` must not match `MHA-231`). Keys always start with a letter, and prefixes have no letters. This rule applies to archived sessions too. A session whose title only contains the key elsewhere is ambiguous: ask the user and do not create a second session.
 
 ## Dismissed cards
 

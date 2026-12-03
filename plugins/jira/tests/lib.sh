@@ -29,15 +29,29 @@ case "$url" in
   */myself) body='{"accountId":"me"}' ;;
   */search/jql)
     case "$jql" in
-      "parent in"*) body="$(cat "$FAKE_DIR/subtasks.json")" ;;
-      *"assignee WAS currentUser()") body="$(cat "$FAKE_DIR/was.json" 2>/dev/null || echo '{"issues":[],"isLast":true}')" ;;
-      "key in"*)
+      "parent in"*)
         if [ "$fields" = parent ]; then
+          items=""
+          for e in $(echo "$jql" | sed -e 's/^parent in (//' -e 's/).*//' | tr ',' ' '); do
+            for k in $(awk -v e="$e" '$2 == e {print $1}' "$FAKE_DIR/parents.txt"); do
+              grep -qx "$k" "$FAKE_DIR/done.txt" 2>/dev/null && continue
+              items+="{\"key\":\"$k\",\"fields\":{\"parent\":{\"key\":\"$e\"}}},"
+            done
+          done
+          body="{\"issues\":[${items%,}],\"isLast\":true}"
+        else
+          body="$(cat "$FAKE_DIR/subtasks.json")"
+        fi ;;
+      "key in"*)
+        if [ "$fields" = parent,issuetype ]; then
           items=""
           for k in $(echo "$jql" | sed -e 's/^key in (//' -e 's/).*//' | tr ',' ' '); do
             p="$(awk -v k="$k" '$1 == k {print $2}' "$FAKE_DIR/parents.txt" 2>/dev/null)"
-            if [ -n "$p" ]; then items+="{\"key\":\"$k\",\"fields\":{\"parent\":{\"key\":\"$p\"}}},"
-            else items+="{\"key\":\"$k\",\"fields\":{}},"; fi
+            it='{"name":"Story","hierarchyLevel":0}'
+            grep -qx "$k" "$FAKE_DIR/epics.txt" 2>/dev/null && it='{"name":"Epic","hierarchyLevel":1}'
+            grep -qx "$k" "$FAKE_DIR/named-epics.txt" 2>/dev/null && it='{"name":"Epic"}'
+            if [ -n "$p" ] && [ "$p" != "-" ]; then items+="{\"key\":\"$k\",\"fields\":{\"issuetype\":$it,\"parent\":{\"key\":\"$p\"}}},"
+            else items+="{\"key\":\"$k\",\"fields\":{\"issuetype\":$it}},"; fi
           done
           body="{\"issues\":[${items%,}],\"isLast\":true}"
         else
@@ -80,12 +94,6 @@ issue() {
   local assignee=null
   [ -n "${3:-}" ] && assignee="{\"accountId\":\"$3\"}"
   echo "{\"fields\":{\"summary\":\"$2\",\"assignee\":$assignee}}" > "$FAKE_DIR/issue-$1.json"
-}
-
-was_mine() {
-  local keys="" k
-  for k in "$@"; do keys+="{\"key\":\"$k\"},"; done
-  echo "{\"issues\":[${keys%,}],\"isLast\":true}" > "$FAKE_DIR/was.json"
 }
 
 env_set() {

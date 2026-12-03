@@ -121,25 +121,29 @@ env_set INCLUDE_MINE=0
 subtasks P-2:open
 issue P-1 "Fix login" me
 issue P-2 "Sub" other
-was_mine P-1
 run_watch
-check "card of the user gets 🫡" 'has "TITLE P-1: 🫡 P-1 - Fix login"'
-check "card that was never mine gets no prefix" 'has "TITLE P-2: P-2 - Sub"'
-check "titles lists the stored titles" '[ "$(sub titles)" = "$(printf "P-1 🫡 P-1 - Fix login\nP-2 P-2 - Sub")" ]'
+check "card of the user gets no prefix" 'has "TITLE P-1: P-1 - Fix login"'
+check "card of another person gets no prefix" 'has "TITLE P-2: P-2 - Sub"'
+check "titles lists the stored titles" '[ "$(sub titles)" = "$(printf "P-1 P-1 - Fix login\nP-2 P-2 - Sub")" ]'
 sub ack P-2
 issue P-1 "Fix login" other
-issue P-2 "Sub" me
-was_mine P-1 P-2
 run_watch
-check "assigning away gives 🫥" 'has "TITLE P-1: 🫥 P-1 - Fix login"'
-check "self-assign gives 🫡, also with INCLUDE_MINE=0" 'has "TITLE P-2: 🫡 P-2 - Sub"'
-run_watch
-check "no repeat of TITLE" 'has "NO EVENT"'
+check "an assignee change gives no TITLE" 'has "NO EVENT"'
 issue P-2 "Sub v2" me
+echo '{"issues":[{"key":"P-2"}]}' > "$FAKE_DIR/keys.json"
 run_watch
-check "summary change gives TITLE" 'has "TITLE P-2: 🫡 P-2 - Sub v2" && ! has "TITLE P-1"'
+check "summary change gives TITLE" 'has "TITLE P-2: P-2 - Sub v2" && ! has "TITLE P-1"'
+
+echo "# old title with a prefix"
+new_case oldprefix
+subtasks
 issue P-1 "Fix login" me
+mkdir -p "$PROJ/state"
+printf 'P-1\n' > "$PROJ/state/cards.snapshot"
+: > "$PROJ/state/P-1.seen"; : > "$PROJ/state/P-1.hist"
+echo "🫡 P-1 - Fix login" > "$PROJ/state/P-1.title"
+echo '{"issues":[]}' > "$FAKE_DIR/keys.json"
 run_watch
-check "assigning back gives only 🫡" 'has "TITLE P-1: 🫡 P-1 - Fix login" && ! has "🫥"'
+check "an old 🫡 title is renamed to the plain title" 'has "TITLE P-1: P-1 - Fix login"'
 
 finish

@@ -56,11 +56,10 @@ run_watch
 check "unwatching with a tracked child renames it to ○" 'has "TITLE S-2: ○ S-2 - Story" && ! has "CARDS REMOVED"'
 issue E-1 "Epic" me
 issue S-3 "Sub" other
-was_mine S-3
 echo '{"issues":[{"key":"E-1"},{"key":"S-3"}],"isLast":true}' > "$FAKE_DIR/keys.json"
 run_watch
 check "assigning an ancestor to the user gives ◎" 'has "TITLE E-1: ◎ E-1 - Epic"'
-check "assigning a watched card away gives ● then 🫥" 'has "TITLE S-3: ● 🫥 S-3 - Sub"'
+check "assigning a watched card away gives plain ●, no 🫥" 'has "TITLE S-3: ● S-3 - Sub" && ! has "🫥"'
 watched
 run_watch
 check "the whole chain retires when nothing needs it" 'has "CARDS REMOVED: E-1 S-2 S-3" && [ -z "$(sub tracked)" ]'
@@ -83,6 +82,50 @@ printf 'S-2\n' > "$JIRA_DATA/live/projects/p/state/cards.snapshot"
 watched S-3
 run_watch
 check "an ancestor that live tracks is skipped, and the child nests under the next ancestor" '[ "$(sub tree)" = "$(printf "E-1 implicit -\nS-3 matched E-1")" ]'
+
+epic_case() {
+  new_case "$1"
+  printf 'S-5 E-1\nS-6 E-1\nT-7 S-5\n' >> "$FAKE_DIR/parents.txt"
+  echo S-6 > "$FAKE_DIR/done.txt"
+  echo E-1 > "$FAKE_DIR/epics.txt"
+}
+
+echo "# children of a watched epic"
+epic_case epic
+watched E-1
+run_watch
+check "a watched epic pulls in its open children" '[ "$(sub tracked | tr "\n" " ")" = "E-1 S-2 S-5 " ]'
+check "a done child and grandchildren are not pulled in" '! sub tracked | grep -qE "^(S-6|S-3|S-4|T-7)$"'
+check "children nest under the epic and get ○" 'has "CHILD PENDING: E-1 S-2" && has "CHILD PENDING: E-1 S-5" && has "TITLE S-5: ○ S-5 - Card"'
+sub ack S-2; sub ack S-5
+watched E-1 S-5 S-3
+run_watch
+check "a watched child is ●" 'has "TITLE S-5: ● S-5 - Card"'
+check "a watched subtask nests under the pulled-in story" 'has "CHILD PENDING: S-2 S-3"'
+sub ack S-3
+watched S-3
+run_watch
+check "unwatching the epic retires the children that nothing else needs" 'has "CARDS REMOVED: S-5" && [ "$(sub tracked | tr "\n" " ")" = "E-1 S-2 S-3 " ]'
+
+epic_case ancestorepic
+watched S-3
+run_watch
+check "an ancestor epic pulls in nothing" '[ "$(sub tracked | tr "\n" " ")" = "E-1 S-2 S-3 " ]'
+
+epic_case namedepic
+rm "$FAKE_DIR/epics.txt"
+echo E-1 > "$FAKE_DIR/named-epics.txt"
+watched E-1
+run_watch
+check "the type name Epic works without a hierarchy level" 'sub tracked | grep -qx S-5'
+
+epic_case broad
+env_set EPIC_CHILDREN_MAX=1
+watched E-1
+run_watch
+check "an epic with too many children gives EPIC TOO BROAD and pulls in none" 'has "EPIC TOO BROAD: E-1 (2+ children, limit 1)" && [ "$(sub tracked)" = E-1 ]'
+run_watch
+check "no repeat of EPIC TOO BROAD" 'has "NO EVENT"'
 
 echo "# MAX_MATCHES"
 new_case max

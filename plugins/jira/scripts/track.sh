@@ -308,16 +308,40 @@ live_keys() {
 }
 
 parent_rows() {
-  search_rows "key in ($(echo "$1" | paste -sd, -))" "" parent '.issues[] | "\(.key) \(.fields.parent.key // "-")"'
+  search_rows "key in ($(echo "$1" | paste -sd, -))" "" parent,issuetype \
+    '.issues[] | "\(.key) \(.fields.parent.key // "-") \(if (.fields.issuetype.hierarchyLevel // null) == null then (if .fields.issuetype.name == "Epic" then "epic" else "-" end) elif .fields.issuetype.hierarchyLevel == 1 then "epic" else "-" end)"'
+}
+
+epic_children() {
+  epics="$1"
+  [ -z "$epics" ] && return 0
+  rows="$(search_rows "parent in ($(echo "$epics" | paste -sd, -)) AND statusCategory != Done" "" parent '.issues[] | "\(.key) \(.fields.parent.key // "-")"')" || return 1
+  for epic in $epics; do
+    kids="$(printf '%s\n' "$rows" | awk -v e="$epic" '$2 == e')"
+    n="$(printf '%s\n' "$kids" | grep -c .)"
+    if [ "$n" -gt "$EPIC_CHILDREN_MAX" ]; then
+      once "$STATE_DIR/epic-$epic.broad" "EPIC TOO BROAD: $epic (${n}+ children, limit $EPIC_CHILDREN_MAX)"
+      continue
+    fi
+    rm -f "$STATE_DIR/epic-$epic.broad"
+    [ -n "$kids" ] && printf '%s\n' "$kids" >> "$STATE_DIR/children"
+  done
+  for f in "$STATE_DIR"/epic-*.broad; do
+    [ -f "$f" ] || continue
+    epic="$(basename "$f" .broad)"
+    echo "$epics" | grep -qx "${epic#epic-}" || rm -f "$f"
+  done
+  return 0
 }
 
 build_tree() {
-  awk -v M="$(echo "$1" | paste -sd, -)" -v S="$(echo "$2" | paste -sd, -)" '
+  awk -v M="$(echo "$1" | paste -sd, -)" -v S="$(echo "$2" | paste -sd, -)" -v P="$(echo "$4" | paste -sd, -)" '
     BEGIN {
       n = split(M, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") m[a[i]] = 1
       n = split(S, b, ","); for (i = 1; i <= n; i++) if (b[i] != "") s[b[i]] = 1
+      n = split(P, c, ","); for (i = 1; i <= n; i++) if (c[i] != "" && !(c[i] in s)) t[c[i]] = 1
     }
-    NF == 2 { par[$1] = $2 }
+    NF >= 2 { par[$1] = $2 }
     END {
       for (k in m) {
         t[k] = 1
@@ -362,7 +386,11 @@ watch_events() {
     fetched+="$frontier"$'\n'
     frontier="$(setdiff "$(printf '%s\n' "$rows" | awk '$2 != "-" {print $2}' | sort -u)" "$fetched")"
   done
-  build_tree "$matches" "$skip" "$STATE_DIR/parents" > "$TREE.new"
+  epics="$(awk '$3 == "epic" {print $1}' "$STATE_DIR/parents" | grep -xFf <(printf '%s\n' "$matches") | grep -v '^$' | sort -u)"
+  : > "$STATE_DIR/children"
+  epic_children "$epics" || return 0
+  cat "$STATE_DIR/children" >> "$STATE_DIR/parents"
+  build_tree "$matches" "$skip" "$STATE_DIR/parents" "$(awk '{print $1}' "$STATE_DIR/children" | sort -u)" > "$TREE.new"
   [ -f "$TREE" ] || : > "$TREE"
   now="$(date +%s)"
   added=""
@@ -478,14 +506,12 @@ process_history() {
 title_of() {
   assignee="$(echo "$2" | jq -r '.fields.assignee.accountId // ""')"
   prefix=""
-  case "$4:$([ "$assignee" = "$MY_ID" ] && echo mine)" in
-    matched:mine) prefix+="◉ " ;;
-    matched:) prefix+="● " ;;
-    implicit:mine) prefix+="◎ " ;;
-    implicit:) prefix+="○ " ;;
-    *:mine) prefix+="🫡 " ;;
+  case "$3:$([ "$assignee" = "$MY_ID" ] && echo mine)" in
+    matched:mine) prefix="◉ " ;;
+    matched:) prefix="● " ;;
+    implicit:mine) prefix="◎ " ;;
+    implicit:) prefix="○ " ;;
   esac
-  [ "$assignee" != "$MY_ID" ] && [ "$3" = 1 ] && prefix+="🫥 "
   printf '%s%s - %s\n' "$prefix" "$1" "$(echo "$2" | jq -r '.fields.summary // ""')"
 }
 
@@ -494,7 +520,7 @@ process_title() {
   file="$STATE_DIR/$key.title"
   json="$(api "/rest/api/3/issue/$key?fields=summary,assignee")" || return 0
   role="$(role_of "$key")"
-  title="$(title_of "$key" "$json" "$2" "$role")"
+  title="$(title_of "$key" "$json" "$role")"
   printf '%s\n' "$role" > "$STATE_DIR/$key.role"
   [ -f "$file" ] && [ "$(cat "$file")" = "$title" ] && return 0
   printf '%s\n' "$title" > "$file"
@@ -513,20 +539,14 @@ poll_cards() {
   todo=""
   for key in $keys; do
     if [ ! -f "$STATE_DIR/$key.seen" ] || [ ! -f "$STATE_DIR/$key.hist" ] || [ ! -f "$STATE_DIR/$key.title" ] || echo "$changed" | grep -qx "$key" \
-      || [ "$(role_of "$key")" != "$(cat "$STATE_DIR/$key.role" 2>/dev/null)" ]; then
+      || [ ! -f "$STATE_DIR/$key.role" ] || [ "$(role_of "$key")" != "$(cat "$STATE_DIR/$key.role")" ]; then
       todo+="$key"$'\n'
     fi
   done
-  was_mine=""
-  if [ -n "$todo" ]; then
-    was_mine="$(search_keys "key in ($(printf '%s' "$todo" | paste -sd, -)) AND assignee WAS currentUser()")" || return 0
-  fi
   for key in $todo; do
-    was=0
-    echo "$was_mine" | grep -qx "$key" && was=1
     process_comments "$key"
     process_history "$key"
-    process_title "$key" "$was"
+    process_title "$key"
   done
   echo "$now" > "$STATE_DIR/last_poll"
 }
@@ -579,6 +599,7 @@ RETRY_AFTER="${RETRY_AFTER:-600}"
 DEFAULT_MAX=20
 [ "$MODE" = watch ] && DEFAULT_MAX=50
 MAX_MATCHES="${MAX_MATCHES:-$DEFAULT_MAX}"
+EPIC_CHILDREN_MAX="${EPIC_CHILDREN_MAX:-30}"
 DONE_GRACE_DAYS="${DONE_GRACE_DAYS:-7}"
 
 if [ "$MODE" = live ]; then
