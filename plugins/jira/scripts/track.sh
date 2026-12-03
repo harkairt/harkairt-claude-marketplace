@@ -10,6 +10,7 @@ shift
 PROJECT="${1:?$USAGE}"
 PROJ_DIR="$DATA/$MODE/projects/$PROJECT"
 CARDS_FILE="$PROJ_DIR/cards.txt"
+[ "$MODE" = watch ] && CARDS_FILE="$PROJ_DIR/jql.txt"
 STATE_DIR="$PROJ_DIR/state"
 SNAP="$STATE_DIR/cards.snapshot"
 QSNAP="$STATE_DIR/queries.snapshot"
@@ -41,6 +42,7 @@ search() {
 }
 
 trimmed_lines() {
+  [ -f "$CARDS_FILE" ] || return 0
   sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$CARDS_FILE" | grep -vE '^(#|$)'
 }
 
@@ -280,6 +282,7 @@ query_events() {
     [ -f "$base.known" ] && old="$(cat "$base.known")"
     printf '%s\n' "$matches" | grep -v '^$' > "$base.known"
     new="$(setdiff "$matches" "$old" | tr '\n' ' ')"
+    [ "$MODE" = watch ] && continue
     [ -n "$new" ] && echo "CARDS MATCHED: $line: ${new% }"
     left="$(setdiff "$old" "$matches")"
     [ -n "$left" ] && unmatched "$line" "$left"
@@ -291,7 +294,7 @@ query_events() {
     line="$(cat "$src")"
     old="$(cat "$Q_DIR/$id.known" 2>/dev/null)"
     rm -f "$Q_DIR/$id".*
-    [ -n "$old" ] && unmatched "$line" "$old"
+    [ "$MODE" = live ] && [ -n "$old" ] && unmatched "$line" "$old"
   done
   return 0
 }
@@ -335,15 +338,17 @@ epic_children() {
 }
 
 build_tree() {
-  awk -v M="$(echo "$1" | paste -sd, -)" -v S="$(echo "$2" | paste -sd, -)" -v P="$(echo "$4" | paste -sd, -)" '
+  awk -v M="$(echo "$1" | paste -sd, -)" -v S="$(echo "$2" | paste -sd, -)" -v P="$(echo "$4" | paste -sd, -)" -v Q="$(echo "$5" | paste -sd, -)" '
     BEGIN {
       n = split(M, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") m[a[i]] = 1
+      n = split(Q, e, ","); for (i = 1; i <= n; i++) if (e[i] != "") { q[e[i]] = 1; r[e[i]] = 1 }
+      for (k in m) r[k] = 1
       n = split(S, b, ","); for (i = 1; i <= n; i++) if (b[i] != "") s[b[i]] = 1
       n = split(P, c, ","); for (i = 1; i <= n; i++) if (c[i] != "" && !(c[i] in s)) t[c[i]] = 1
     }
     NF >= 2 { par[$1] = $2 }
     END {
-      for (k in m) {
+      for (k in r) {
         t[k] = 1
         p = par[k]; d = 0
         while (p != "" && p != "-" && d++ < 50) { if (!(p in s)) t[p] = 1; p = par[p] }
@@ -352,7 +357,7 @@ build_tree() {
         p = par[k]; d = 0
         while ((p in s) && d++ < 50) p = par[p]
         if (p == "") p = "-"
-        print k, ((k in m) ? "matched" : "implicit"), p
+        print k, ((k in m) ? "matched" : ((k in q) ? "query" : "implicit")), p
       }
     }' "$3" | sort
 }
@@ -377,8 +382,10 @@ watch_events() {
   rm -f "$base.broad"
   skip="$(live_keys)"
   matches="$(setdiff "$matches" "$skip")"
+  qkeys="$(for f in "$Q_DIR"/*.known; do [ -f "$f" ] && cat "$f"; done | grep -v '^$' | sort -u)"
+  qkeys="$(setdiff "$(setdiff "$qkeys" "$skip")" "$matches")"
   : > "$STATE_DIR/parents"
-  frontier="$matches"
+  frontier="$(printf '%s\n%s\n' "$matches" "$qkeys" | grep -v '^$' | sort -u)"
   fetched=""
   while [ -n "$frontier" ]; do
     rows="$(parent_rows "$frontier")" || return 0
@@ -390,7 +397,7 @@ watch_events() {
   : > "$STATE_DIR/children"
   epic_children "$epics" || return 0
   cat "$STATE_DIR/children" >> "$STATE_DIR/parents"
-  build_tree "$matches" "$skip" "$STATE_DIR/parents" "$(awk '{print $1}' "$STATE_DIR/children" | sort -u)" > "$TREE.new"
+  build_tree "$matches" "$skip" "$STATE_DIR/parents" "$(awk '{print $1}' "$STATE_DIR/children" | sort -u)" "$qkeys" > "$TREE.new"
   [ -f "$TREE" ] || : > "$TREE"
   now="$(date +%s)"
   added=""
@@ -511,6 +518,7 @@ title_of() {
     matched:) prefix="● " ;;
     implicit:mine) prefix="◎ " ;;
     implicit:) prefix="○ " ;;
+    query:*) prefix="◑ " ;;
   esac
   printf '%s%s - %s\n' "$prefix" "$1" "$(echo "$2" | jq -r '.fields.summary // ""')"
 }
@@ -621,6 +629,8 @@ while true; do
     out+="$(subtask_events)"$'\n'
     out+="$(query_events)"$'\n'
   else
+    query_lines > "$QSNAP"
+    out+="$(query_events)"$'\n'
     out+="$(watch_events)"$'\n'
   fi
   out+="$(pending_events)"$'\n'

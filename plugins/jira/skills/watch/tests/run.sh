@@ -127,6 +127,80 @@ check "an epic with too many children gives EPIC TOO BROAD and pulls in none" 'h
 run_watch
 check "no repeat of EPIC TOO BROAD" 'has "NO EVENT"'
 
+LINE='fixVersion = "1.4.0" AND statusCategory != Done'
+
+query_finds() {
+  local keys="" k
+  for k in "$@"; do keys+="{\"key\":\"$k\"},"; done
+  echo "{\"issues\":[${keys%,}],\"isLast\":true}" > "$FAKE_DIR/query.json"
+}
+
+echo "# jql.txt"
+new_case noquery
+watched S-3
+run_watch
+check "without jql.txt no query runs" '! grep -q fixVersion "$FAKE_DIR/jql.log"'
+
+new_case query
+printf '# release\n\n%s\n' "$LINE" > "$PROJ/jql.txt"
+watched
+query_finds S-3
+run_watch
+check "the line is sent as written" 'grep -qxF "$LINE" "$FAKE_DIR/jql.log"'
+check "a query card gets ○ ancestors, nested" 'has "CARDS ADDED: E-1" && has "CHILD PENDING: E-1 S-2" && has "CHILD PENDING: S-2 S-3" && has "TITLE E-1: ○ E-1 - Epic"'
+check "◑ ignores the assignee" 'has "TITLE S-3: ◑ S-3 - Sub"'
+check "no CARDS MATCHED in watch" '! has "CARDS MATCHED"'
+sub ack S-2; sub ack S-3
+watched S-3
+run_watch
+check "watched and query is ◉" 'has "TITLE S-3: ◉ S-3 - Sub"'
+watched
+query_finds S-2 S-3
+run_watch
+check "ancestor and query is ◑" 'has "TITLE S-2: ◑ S-2 - Story" && has "TITLE S-3: ◑ S-3 - Sub"'
+touch "$FAKE_DIR/fail"
+run_watch
+check "a failed query retires nothing" 'has "NO EVENT" && [ "$(sub tracked | tr "\n" " ")" = "E-1 S-2 S-3 " ]'
+rm "$FAKE_DIR/fail"
+: > "$PROJ/jql.txt"
+run_watch
+check "removing the line retires its cards" 'has "CARDS REMOVED: E-1 S-2 S-3" && [ -z "$(sub tracked)" ]'
+
+epic_case queryepic
+echo "$LINE" > "$PROJ/jql.txt"
+watched
+query_finds E-1
+run_watch
+check "a query epic pulls in no children" '[ "$(sub tracked)" = E-1 ] && has "TITLE E-1: ◑ E-1 - Epic"'
+
+new_case querylive
+mkdir -p "$JIRA_DATA/live/projects/p/state"
+printf 'S-4\n' > "$JIRA_DATA/live/projects/p/state/cards.snapshot"
+echo "$LINE" > "$PROJ/jql.txt"
+watched
+query_finds S-4
+run_watch
+check "a query card that live tracks is skipped" '[ -z "$(sub tracked)" ]'
+
+new_case querybroad
+env_set MAX_MATCHES=1
+echo "$LINE" > "$PROJ/jql.txt"
+watched
+query_finds S-4
+run_watch
+query_finds S-3 S-4
+run_watch
+check "QUERY TOO BROAD names the line" 'has "QUERY TOO BROAD: $LINE (2+ cards, limit 1)"'
+check "a too broad line keeps its cards" 'sub tracked | grep -qx S-4 && ! sub tracked | grep -qx S-3'
+
+new_case queryerror
+echo "BROKEN jql" > "$PROJ/jql.txt"
+watched
+run_watch
+check "QUERY ERROR names the line" 'has "QUERY ERROR: BROKEN jql: bad jql"'
+run_watch
+check "no repeat of QUERY ERROR" 'has "NO EVENT"'
+
 echo "# MAX_MATCHES"
 new_case max
 keys=""; for i in $(seq 1 30); do keys+="M-$i "; done

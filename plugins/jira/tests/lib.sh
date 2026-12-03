@@ -57,6 +57,10 @@ case "$url" in
         else
           body="$(cat "$FAKE_DIR/keys.json" 2>/dev/null || echo '{"issues":[],"isLast":true}')"
         fi ;;
+      *BROKEN*) printf '%s\n400' '{"errorMessages":["bad jql"]}'; exit 0 ;;
+      fixVersion*)
+        [ -f "$FAKE_DIR/fail" ] && exit 7
+        body="$(cat "$FAKE_DIR/query.json" 2>/dev/null || echo '{"issues":[],"isLast":true}')" ;;
       *"watcher = currentUser()"*) body="$(cat "$FAKE_DIR/watched.json" 2>/dev/null || echo '{"issues":[],"isLast":true}')" ;;
       *) body='{"issues":[],"isLast":true}' ;;
     esac ;;
