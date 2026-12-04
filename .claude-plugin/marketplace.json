@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.46",
+  "version": "1.0.47",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -68,7 +68,7 @@
     {
       "name": "phrasing",
       "source": "./plugins/phrasing",
-      "description": "A plugin that phrases messages (asks, FYIs, summaries) from the current context in your own voice, learned from your samples and rules in the plugin data directory. Skills: /phrase."
+      "description": "A plugin that phrases messages (asks, FYIs, summaries) from the current context in your own voice, learned from your samples and rules in the plugin data directory. Skills: /phrase. Output style: phrasing."
     },
     {
       "name": "brief-playbar",
