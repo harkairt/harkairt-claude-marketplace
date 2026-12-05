@@ -21,12 +21,12 @@ import {
 
 test('rounds the token count up to whole thousands, colored by size', () => {
   expect(tokenCount(1)).toEqual({ text: '1k', color: 'green' })
-  expect(tokenCount(50_000)).toEqual({ text: '50k', color: 'green' })
-  expect(tokenCount(50_001)).toEqual({ text: '51k', color: 'yellow' })
-  expect(tokenCount(100_000)).toEqual({ text: '100k', color: 'yellow' })
-  expect(tokenCount(100_001)).toEqual({ text: '101k', color: 'orange' })
-  expect(tokenCount(125_000)).toEqual({ text: '125k', color: 'orange' })
-  expect(tokenCount(125_001)).toEqual({ text: '126k', color: 'red' })
+  expect(tokenCount(100_000)).toEqual({ text: '100k', color: 'green' })
+  expect(tokenCount(100_001)).toEqual({ text: '101k', color: 'yellow' })
+  expect(tokenCount(200_000)).toEqual({ text: '200k', color: 'yellow' })
+  expect(tokenCount(200_001)).toEqual({ text: '201k', color: 'orange' })
+  expect(tokenCount(300_000)).toEqual({ text: '300k', color: 'orange' })
+  expect(tokenCount(300_001)).toEqual({ text: '301k', color: 'red' })
 })
 
 test('shows 0k in white before the first response', () => {

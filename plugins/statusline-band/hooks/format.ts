@@ -8,7 +8,7 @@ export function tokenCount(total: number | undefined): Painted {
   }
 
   const thousands = Math.ceil(total / 1000)
-  const color = thousands <= 50 ? 'green' : thousands <= 100 ? 'yellow' : thousands <= 125 ? 'orange' : 'red'
+  const color = thousands <= 100 ? 'green' : thousands <= 200 ? 'yellow' : thousands <= 300 ? 'orange' : 'red'
 
   return { text: `${thousands}k`, color }
 }

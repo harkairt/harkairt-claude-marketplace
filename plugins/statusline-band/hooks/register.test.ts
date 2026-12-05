@@ -233,7 +233,7 @@ test('paints line 1 with the colors and dim parts of the script', async ($, on) 
   const ui = await mountBand($)
 
   expect(await painted(ui, 'at')).toEqual([undefined, true])
-  expect(await painted(ui, '51k')).toEqual(['yellow', false])
+  expect(await painted(ui, '51k')).toEqual(['green', false])
   expect(await painted(ui, '/1m')).toEqual(['#585858', false])
   expect(await painted(ui, ' in ')).toEqual([undefined, true])
   expect(await painted(ui, '~/repos/app/')).toEqual(['#927846', false])
@@ -276,7 +276,7 @@ test('paints the 256-color orange of the script as its hex', async ($, on) => {
     context: {
       window: 200_000,
       breakdown: {
-        apiUsage: { input_tokens: 110_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        apiUsage: { input_tokens: 210_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       } as SessionContextBreakdown,
     },
     rateLimits: [{ kind: 'five_hour', percentUsed: 75 }],
@@ -286,7 +286,7 @@ test('paints the 256-color orange of the script as its hex', async ($, on) => {
 
   const ui = await mountBand($)
 
-  expect(await painted(ui, '110k')).toEqual(['#ff8700', false])
+  expect(await painted(ui, '210k')).toEqual(['#ff8700', false])
   expect(await painted(ui, '/200k')).toEqual(['#585858', false])
   expect(await painted(ui, '●●●●●●●◉')).toEqual(['#ff8700', false])
   expect(await painted(ui, '○○')).toEqual(['#925613', false])
@@ -452,18 +452,18 @@ test('follows the context fill and the limits once the session is measured', asy
   world.usage = {
     ...world.usage,
     context: {
-      tokens: 130_000,
+      tokens: 310_000,
       window: 1_000_000,
       breakdown: {
-        apiUsage: { input_tokens: 0, output_tokens: 500, cache_read_input_tokens: 129_000, cache_creation_input_tokens: 1_000 },
+        apiUsage: { input_tokens: 0, output_tokens: 500, cache_read_input_tokens: 309_000, cache_creation_input_tokens: 1_000 },
       } as SessionContextBreakdown,
     },
     rateLimits,
   }
 
-  await $.session.measure({ context: { tokens: 130_000, window: 1_000_000 }, rateLimits, changed: ['context', 'rateLimits'] })
+  await $.session.measure({ context: { tokens: 310_000, window: 1_000_000 }, rateLimits, changed: ['context', 'rateLimits'] })
 
-  expect(await painted(ui, '131k')).toEqual(['red', false])
+  expect(await painted(ui, '311k')).toEqual(['red', false])
   expect(await ui.find({ type: 'Text', text: exactly('current(14:05): ●●●●●●●●●◎ 92% | weekly(oct 14): ●●◎○○○○○○○ 24%') }))
     .toBeDefined()
   await ui.unmount()
