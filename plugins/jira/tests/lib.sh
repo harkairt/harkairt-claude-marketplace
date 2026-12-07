@@ -7,13 +7,14 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
-jql=""; fields=""; with_code=0; url=""
+jql=""; fields=""; token=""; with_code=0; url=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --data-urlencode)
       case "$2" in
         jql=*) jql="${2#jql=}" ;;
         fields=*) fields="${2#fields=}" ;;
+        nextPageToken=*) token="${2#nextPageToken=}" ;;
       esac
       shift ;;
     -w) with_code=1; shift ;;
@@ -40,7 +41,7 @@ case "$url" in
           done
           body="{\"issues\":[${items%,}],\"isLast\":true}"
         else
-          body="$(cat "$FAKE_DIR/subtasks.json")"
+          body="$(cat "$FAKE_DIR/subtasks${token:+-$token}.json")"
         fi ;;
       "key in"*"AND statusCategory = Done")
         items=""

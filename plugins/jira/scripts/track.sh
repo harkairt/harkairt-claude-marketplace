@@ -158,11 +158,12 @@ grace_check() {
 subtask_events() {
   flagged="$(tokens | flagged_of)"
   [ -z "$flagged" ] && return 0
-  json="$(search "parent in ($(echo "$flagged" | paste -sd, -))" "status,parent,resolutiondate")" || return 0
+  rows="$(search_rows "parent in ($(echo "$flagged" | paste -sd, -))" "" status,parent,resolutiondate \
+    '.issues[] | "\(.fields.parent.key) \(.key) \(if .fields.status.statusCategory.key == "done" then "done" else "open" end) \((.fields.resolutiondate // "")[0:19] | if . == "" then "" else (strptime("%Y-%m-%dT%H:%M:%S") | mktime) end)"')" || return 0
   now="$(date +%s)"
   for parent in $flagged; do
     known="$SUB_DIR/$parent.known"
-    current="$(echo "$json" | jq -r --arg p "$parent" '.issues[] | select(.fields.parent.key == $p) | "\(.key) \(if .fields.status.statusCategory.key == "done" then "done" else "open" end) \((.fields.resolutiondate // "")[0:19] | if . == "" then "" else (strptime("%Y-%m-%dT%H:%M:%S") | mktime) end)"' | sort)"
+    current="$(printf '%s\n' "$rows" | awk -v p="$parent" '$1 == p {print $2, $3, $4}' | sort)"
     next=""
     while read -r key state resolved; do
       [ -z "$key" ] && continue
@@ -222,15 +223,29 @@ pending_events() {
   return 0
 }
 
-live_held() {
+listed_keys() {
   [ -f "$SNAP" ] && strip_flag < "$SNAP"
+  return 0
+}
+
+child_keys() {
   for f in "$SUB_DIR"/*.known; do
     [ -f "$f" ] && awk '$2 == "open" || $2 == "done" {print $1}' "$f"
   done
+  return 0
+}
+
+line_keys() {
   for f in "$Q_DIR"/*.known; do
     [ -f "$f" ] && cat "$f"
   done
   return 0
+}
+
+live_held() {
+  listed_keys
+  child_keys
+  line_keys
 }
 
 tracked_keys() {
@@ -485,7 +500,15 @@ watch_events() {
 }
 
 role_of() {
-  [ "$MODE" = watch ] && [ -f "$TREE" ] && awk -v k="$1" '$1 == k {print $2}' "$TREE"
+  if [ "$MODE" = watch ]; then
+    [ -f "$TREE" ] && awk -v k="$1" '$1 == k {print $2}' "$TREE"
+  elif listed_keys | grep -qxF "$1"; then
+    echo matched
+  elif { line_keys; grace_keys; } | grep -qxF "$1"; then
+    echo query
+  elif child_keys | grep -qxF "$1"; then
+    echo implicit
+  fi
   return 0
 }
 

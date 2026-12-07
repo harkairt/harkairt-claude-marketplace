@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.49",
+  "version": "1.0.50",
   "plugins": [
     {
       "name": "print-hook-inputs",

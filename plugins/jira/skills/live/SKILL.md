@@ -12,12 +12,14 @@ First read `${CLAUDE_PLUGIN_ROOT}/references/host.md` fully. It holds the rules 
 
 This skill tracks the cards that the user lists. It does not track the parent cards of the listed cards.
 
+In this file and in the event names (`SUBTASK PENDING`, `SUBTASK DONE`, `SUBTASK RETIRED`, `SUBTASK GONE`, `SUBTASKS OFF`, `SUBTASK STUCK`), a subtask is a direct child of a `(*)` card, for each type of card (see "Data").
+
 ## Data
 
 The home of this skill is `${CLAUDE_PLUGIN_DATA}/live`. The `projects/...` paths below are in it. Credentials are in `${CLAUDE_PLUGIN_DATA}/credentials.env` (see "Credentials").
 
 - `projects/<project>/cards.txt` holds one entry per line. The user edits it by hand. The script ignores blank lines and lines that start with `#`. There are three kinds of line:
-  - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks every subtask of the card that is not done, and the done subtasks in their grace period (see "Done subtasks").
+  - A card key, for example `MHA-231`. A key with `(*)`, for example `MHA-231(*)`, also tracks the direct children of the card: each child that is not done, and the done children in their grace period (see "Done subtasks"). The children of a story or a task are its subtasks. The children of an epic are its stories, tasks and bugs. Only one level: `MHA-145(*)` on an epic does not track the subtasks of its stories and tasks.
   - An email, for example `jane@example.com`. It tracks every card that is assigned to this person and is not done.
   - Any other line is a JQL query, for example `project = MHA AND labels = backend AND statusCategory != Done`. It tracks every card that the query finds.
 
@@ -32,11 +34,29 @@ If `jira:watch` runs for the same project name, it skips each card that this ski
 
 ## Title prefixes
 
-Titles in this skill have no prefix: `<KEY> - <card summary>`, for example `MHA-231 - Fix login` (see "Session titles"). A change of the summary changes the title. Older titles with `🫡 ` or `🫥 ` still match their key, and the `TITLE` event or the `titles` step removes the prefix.
+The first prefix is a mark (see "Session titles"). It tells the role of the card and if the card is assigned to the user of `credentials.env`:
+
+| Mark | Role | Assigned to the user |
+| --- | --- | --- |
+| `●` | listed card | no |
+| `◉` | listed card | yes |
+| `◑` | line card | not shown |
+| `○` | subtask | no |
+| `◎` | subtask | yes |
+
+- A listed card is a key in `cards.txt`, with or without `(*)`.
+- A line card is a card that an email or a query line finds. A done card of a line in its grace period stays a line card (see "Done cards of a line").
+- A subtask is a direct child of a `(*)` card: open, or done in its grace period (see "Done subtasks").
+
+The mark is the only prefix. Examples: `◉ MHA-231 - Fix login`, `● MHA-145 - Public release`, `○ MHA-232 - Write the tests`, `◑ MHA-240 - Release notes`.
+
+A card can have more than one role. The mark shows the strongest role: listed card (`●`, `◉`) > line card (`◑`) > subtask (`○`, `◎`). So a listed card that a query also finds stays `●` or `◉`, and a subtask that a query finds is `◑`.
+
+A change of the role, the assignee or the summary changes the title. The script sends `TITLE`, for example when `●` changes to `◉`. Older titles with `🫡 ` or `🫥 `, and titles with no mark, still match their key. The `TITLE` event or the `titles` step renames them to the title with the mark.
 
 ## Done subtasks
 
-A relevant answer can arrive after a subtask is done. So a done subtask keeps sending updates for a grace period:
+A relevant answer can arrive after a subtask is done. So a done subtask keeps sending updates for a grace period. This applies to each direct child of a `(*)` card, for example a story of a `(*)` epic:
 
 - The script tracks a done subtask for `DONE_GRACE_DAYS` days. It reports the comments and the changes of the card as for any other card.
 - The grace period starts when the script first sees the subtask change to done. A subtask that is already done at the first start counts from its resolution date in Jira. If that date is older than the grace period, the script does not track the subtask at all.

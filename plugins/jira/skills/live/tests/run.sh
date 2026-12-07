@@ -122,17 +122,37 @@ subtasks P-2:open
 issue P-1 "Fix login" me
 issue P-2 "Sub" other
 run_watch
-check "card of the user gets no prefix" 'has "TITLE P-1: P-1 - Fix login"'
-check "card of another person gets no prefix" 'has "TITLE P-2: P-2 - Sub"'
-check "titles lists the stored titles" '[ "$(sub titles)" = "$(printf "P-1 P-1 - Fix login\nP-2 P-2 - Sub")" ]'
+check "a listed card of the user gets ◉" 'has "TITLE P-1: ◉ P-1 - Fix login"'
+check "a (*) child of another person gets ○" 'has "TITLE P-2: ○ P-2 - Sub"'
+check "titles lists the stored titles" '[ "$(sub titles)" = "$(printf "P-1 ◉ P-1 - Fix login\nP-2 ○ P-2 - Sub")" ]'
 sub ack P-2
 issue P-1 "Fix login" other
 run_watch
-check "an assignee change gives no TITLE" 'has "NO EVENT"'
+check "a listed card of another person gets ●" 'has "TITLE P-1: ● P-1 - Fix login" && ! has "TITLE P-2"'
 issue P-2 "Sub v2" me
 echo '{"issues":[{"key":"P-2"}]}' > "$FAKE_DIR/keys.json"
 run_watch
-check "summary change gives TITLE" 'has "TITLE P-2: P-2 - Sub v2" && ! has "TITLE P-1"'
+check "a (*) child of the user gets ◎ with the new summary" 'has "TITLE P-2: ◎ P-2 - Sub v2" && ! has "TITLE P-1"'
+
+echo "# marks of line cards"
+base_case linemarks
+LINE='fixVersion = "2.0"'
+printf 'L-1\n%s\n' "$LINE" > "$PROJ/cards.txt"
+echo '{"issues":[{"key":"L-1"},{"key":"Q-2"}],"isLast":true}' > "$FAKE_DIR/query.json"
+issue Q-2 "Notes" me
+run_watch
+check "a card of a query line gets ◑, also when assigned to the user" 'has "TITLE Q-2: ◑ Q-2 - Notes"'
+check "a listed key that a query line also finds stays ●" 'has "TITLE L-1: ● L-1 - Card"'
+
+echo "# (*) on an epic"
+base_case epic
+printf 'E-1(*)\n' > "$PROJ/cards.txt"
+echo '{"issues":[{"key":"S-1","fields":{"parent":{"key":"E-1"},"resolutiondate":null,"status":{"statusCategory":{"key":"new"}}}}],"nextPageToken":"2"}' > "$FAKE_DIR/subtasks.json"
+echo '{"issues":[{"key":"S-2","fields":{"parent":{"key":"E-1"},"resolutiondate":null,"status":{"statusCategory":{"key":"new"}}}}],"isLast":true}' > "$FAKE_DIR/subtasks-2.json"
+run_watch
+check "an epic with (*) gets its child as SUBTASK PENDING" 'has "SUBTASK PENDING: E-1 S-1"'
+check "the child of the epic gets ○" 'has "TITLE S-1: ○ S-1 - Card" && has "TITLE E-1: ● E-1 - Card"'
+check "a child on the second result page is tracked too" 'has "SUBTASK PENDING: E-1 S-2"'
 
 echo "# old title with a prefix"
 new_case oldprefix
@@ -144,7 +164,7 @@ printf 'P-1\n' > "$PROJ/state/cards.snapshot"
 echo "🫡 P-1 - Fix login" > "$PROJ/state/P-1.title"
 echo '{"issues":[]}' > "$FAKE_DIR/keys.json"
 run_watch
-check "an old 🫡 title is renamed to the plain title" 'has "TITLE P-1: P-1 - Fix login"'
+check "an old 🫡 title is renamed to the marked title" 'has "TITLE P-1: ◉ P-1 - Fix login"'
 
 echo "# done cards of a query line"
 base_case donequery
