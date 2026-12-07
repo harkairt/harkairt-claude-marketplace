@@ -146,4 +146,14 @@ echo '{"issues":[]}' > "$FAKE_DIR/keys.json"
 run_watch
 check "an old 🫡 title is renamed to the plain title" 'has "TITLE P-1: P-1 - Fix login"'
 
+echo "# polls on the wall-clock marks"
+new_case marks
+env_set INTERVAL=60
+subtasks
+run_watch
+fake_clock $(( $(date +%s) / 60 * 60 + 43 ))
+run_watch
+check "the first wait ends on the next multiple of INTERVAL, in steps of 5 s at most" '[ "$(head -4 "$CLOCK.log" | tr "\n" " ")" = "5 5 5 2 " ]'
+check "the later polls are on multiples of INTERVAL" '[ $(( $(cat "$PROJ/state/last_poll") % 60 )) = 0 ] && [ "$(sort -nu "$CLOCK.log" | tail -1)" -le 5 ]'
+
 finish

@@ -33,7 +33,7 @@ fixVersion = "1.4.0" AND statusCategory != Done
 - Each line has its own limit, `MAX_MATCHES`. If a line finds more cards, the script sends `QUERY TOO BROAD` and keeps the cards of that line unchanged until it finds fewer. If Jira rejects a line, the script sends `QUERY ERROR` and keeps the cards of that line.
 - A failed query does not remove cards.
 - A card leaves when the user removes its line, or when the line does not find it any more, except when another role keeps it.
-- The script reads the file at each poll, so a change takes effect within `INTERVAL` seconds.
+- The script reads the file at each poll, so a change takes effect at the next poll.
 
 ### Ancestors
 
@@ -75,6 +75,9 @@ If `jira:live` tracks a key for the same project name (`${CLAUDE_PLUGIN_DATA}/li
 The home of this skill is `${CLAUDE_PLUGIN_DATA}/watch`. The `projects/...` paths below are in it. Credentials are in `${CLAUDE_PLUGIN_DATA}/credentials.env` (see "Credentials").
 
 - `projects/<project>/project.env` is optional. It sets `JIRA_PROJECT` (a Jira project key, for example `MHA`; empty means all projects), and overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600), `MAX_MATCHES` (default 50, the maximum number of watched cards) or `EPIC_CHILDREN_MAX` (default 30, the maximum number of open children of one watched epic).
+
+  The script polls Jira once when it starts. After that, it polls at each wall-clock multiple of `INTERVAL` seconds. With the default of 300, it polls at n:00, n:05, ..., n:55.
+
 - `projects/<project>/jql.txt` is optional. It holds one JQL line per query (see "Query cards").
 - `projects/<project>/child-brief.md` is optional. It holds rules that every sub-session gets in its brief.
 - `projects/<project>/state/` is the memory of the script. Do not edit it.

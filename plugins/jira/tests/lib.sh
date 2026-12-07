@@ -104,9 +104,18 @@ env_set() {
   printf '%s\n' "$1" >> "$PROJ/project.env"
 }
 
+fake_clock() {
+  export CLOCK="$CASE/clock"
+  echo "$1" > "$CLOCK"
+  mkdir -p "$CASE/bin"
+  printf '#!/usr/bin/env bash\ncat "$CLOCK"\n' > "$CASE/bin/date"
+  printf '#!/usr/bin/env bash\necho "$1" >> "$CLOCK.log"\necho $(( $(cat "$CLOCK") + $1 )) > "$CLOCK"\n' > "$CASE/bin/sleep"
+  chmod +x "$CASE/bin/date" "$CASE/bin/sleep"
+}
+
 run_watch() {
   OUT="$CASE/out.$RANDOM"
-  PATH="$WORK/bin:$PATH" bash "$SCRIPT" "$MODE" p > "$OUT" 2>&1 &
+  PATH="$CASE/bin:$WORK/bin:$PATH" bash "$SCRIPT" "$MODE" p > "$OUT" 2>&1 &
   local pid=$! i=0
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
   if kill -0 "$pid" 2>/dev/null; then

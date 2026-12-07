@@ -559,6 +559,17 @@ poll_cards() {
   echo "$now" > "$STATE_DIR/last_poll"
 }
 
+sleep_to_mark() {
+  mark=$(( ($(date +%s) / INTERVAL + 1) * INTERVAL ))
+  while true; do
+    left=$(( mark - $(date +%s) ))
+    [ "$left" -le 0 ] && return 0
+    [ "$left" -gt 5 ] && left=5
+    sleep "$left"
+    [ "${1:-}" = cards ] && [ "$MODE" = live ] && cards_changed && return 0
+  done
+}
+
 case "${2:-}" in
   ack)
     rm -f "$PENDING_DIR/${3:?usage: ack <KEY>}"
@@ -617,7 +628,7 @@ fi
 
 MY_ID=""
 until MY_ID="$(api /rest/api/3/myself | jq -r .accountId)" && [ -n "$MY_ID" ] && [ "$MY_ID" != "null" ]; do
-  sleep "$INTERVAL"
+  sleep_to_mark
 done
 
 while true; do
@@ -639,10 +650,5 @@ while true; do
     printf '%s\n' "$out" | grep -v '^$'
     exit 0
   fi
-  waited=0
-  while [ "$waited" -lt "$INTERVAL" ]; do
-    sleep 5
-    waited=$((waited + 5))
-    [ "$MODE" = live ] && cards_changed && break
-  done
+  sleep_to_mark cards
 done

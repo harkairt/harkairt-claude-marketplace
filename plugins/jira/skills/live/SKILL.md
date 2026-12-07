@@ -26,6 +26,8 @@ The home of this skill is `${CLAUDE_PLUGIN_DATA}/live`. The `projects/...` paths
 - `projects/<project>/state/` is the memory of the script. Do not edit it.
 - `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600), `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line) or `DONE_GRACE_DAYS` (default 7, how many days a done subtask keeps sending updates, see "Done subtasks").
 
+  The script polls Jira once when it starts. After that, it polls at each wall-clock multiple of `INTERVAL` seconds. With the default of 300, it polls at n:00, n:05, ..., n:55.
+
 If `jira:watch` runs for the same project name, it skips each card that this skill tracks.
 
 ## Title prefixes
