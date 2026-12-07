@@ -14,6 +14,8 @@ This session is the host. A background script polls Jira and exits at the first 
 
 Each tracked card has one sub-session. The script decides the title of each sub-session (see "Session titles").
 
+When a sub-session ends a turn, the app sends a `<side-sessions-event>` note to the session that started it. For the host, such a note is for the record only: end that turn at once, with no text. The host gets its card events only from the exit of the script. Card sessions get the same rule in their brief (see "New card"), so a note wakes no session higher in the tree.
+
 Data lives in `<data>`. It survives plugin updates. Write no state in `<root>`. Each skill has its own home in the data directory, and each project has its own folder in that home. `projects/<project>/state/` is the memory of the script. Do not edit it.
 
 ## Credentials
@@ -111,7 +113,7 @@ A card is in its grace period from its `CARDS DONE` event to its removal event. 
 1. Read the card summary and description with the Atlassian tools.
 2. Start a sub-session with `start_session`. Use `initiation: "user_asked"`, because the user asked for this card. Use `context: "fresh"` and `use_worktree: false`. Use `model: "claude-opus-5-5"` (Opus 5.5), so that the sub-session does not inherit the model of the host. `start_session` ignores a model that costs more than the model of the host. So after the start, read the model of the new session with `get_session`. If it is not `claude-opus-5-5`, set it with `set_session_model`.
 3. Give the session the title of its key (see "Session titles"). Rename the session with `set_session_title` when `start_session` names it otherwise.
-4. The brief must say that the sub-session owns this card for communication and description work only, and writes no code. It reads the card, reports what the card asks, its state and open questions, and drafts messages. It never edits or comments on Jira and never sends a message without a clear yes from the user. If the host forwards a comment or a change that this sub-session started (for example a comment that it drafted and the user posted), the sub-session replies only "Changes Confirmed 👍". It adds more text only when open areas remain, and then names only those areas. Add the rules from `projects/<project>/child-brief.md` when the file exists. The SKILL.md can add more rules.
+4. The brief must say that the sub-session owns this card for communication and description work only, and writes no code. It reads the card, reports what the card asks, its state and open questions, and drafts messages. It never edits or comments on Jira and never sends a message without a clear yes from the user. If the host forwards a comment or a change that this sub-session started (for example a comment that it drafted and the user posted), the sub-session replies only "Changes Confirmed 👍". It adds more text only when open areas remain, and then names only those areas. A `<side-sessions-event>` note from a sub-session that it started is for the record only: it ends that turn at once, with no text, so that the note wakes no session higher in the tree. Add the rules from `projects/<project>/child-brief.md` when the file exists. The SKILL.md can add more rules.
 5. Tell the user in one line that the card is tracked and which session handles it.
 
 ## Removed card
