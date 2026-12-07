@@ -32,7 +32,7 @@ fixVersion = "1.4.0" AND statusCategory != Done
 - Each card that a line finds is a query card. Query cards get the ancestor walk and nest the same as watched cards. A query card that is an epic does not pull in its children.
 - Each line has its own limit, `MAX_MATCHES`. If a line finds more cards, the script sends `QUERY TOO BROAD` and keeps the cards of that line unchanged until it finds fewer. If Jira rejects a line, the script sends `QUERY ERROR` and keeps the cards of that line.
 - A failed query does not remove cards.
-- A card leaves when the user removes its line, or when the line does not find it any more, except when another role keeps it.
+- A card leaves when the user removes its line, or when the line does not find it any more, except when another role keeps it. A done card leaves only at the end of its grace period (see "Done cards").
 - The script reads the file at each poll, so a change takes effect at the next poll.
 
 ### Ancestors
@@ -70,11 +70,20 @@ If `jira:live` tracks a key for the same project name (`${CLAUDE_PLUGIN_DATA}/li
 - The script still follows the chain above a skipped card. A card below a skipped card nests under the next tracked ancestor. For example: the epic `E` is not watched, `jira:live` tracks the story `S`, and the user watches the subtask `T`. Then `E` is an ancestor card and `T` nests under `E`.
 - If `jira:live` starts to track a key that this skill tracks, the script sends `CARDS IN LIVE`.
 
+### Done cards
+
+A done card that leaves the tree gets a grace period of `DONE_GRACE_DAYS` days (see "Grace period"). This applies to each role: watched cards, query cards, ancestor cards and children of a watched epic. For example, the user watches a card, and the card changes to done. The watcher query does not find it any more, but its session still gets the comments and changes, also the change to done.
+
+- In the grace period, the card keeps its `tree` line: the same role and the same parent. Its session does not move.
+- A card in its grace period does not count toward `MAX_MATCHES`. `jira:live` still wins: if `jira:live` starts to track the card, the script sends `CARDS IN LIVE`.
+- The ancestors of the card do not stay because of it. An ancestor leaves when no other tracked card is below it.
+- At the end of the grace period, the script sends `CARDS REMOVED`.
+
 ## Data
 
 The home of this skill is `${CLAUDE_PLUGIN_DATA}/watch`. The `projects/...` paths below are in it. Credentials are in `${CLAUDE_PLUGIN_DATA}/credentials.env` (see "Credentials").
 
-- `projects/<project>/project.env` is optional. It sets `JIRA_PROJECT` (a Jira project key, for example `MHA`; empty means all projects), and overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600), `MAX_MATCHES` (default 50, the maximum number of watched cards) or `EPIC_CHILDREN_MAX` (default 30, the maximum number of open children of one watched epic).
+- `projects/<project>/project.env` is optional. It sets `JIRA_PROJECT` (a Jira project key, for example `MHA`; empty means all projects), and overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600), `MAX_MATCHES` (default 50, the maximum number of watched cards), `EPIC_CHILDREN_MAX` (default 30, the maximum number of open children of one watched epic) or `DONE_GRACE_DAYS` (default 7, how many days a done card keeps sending updates after it leaves the tree, see "Done cards").
 
   The script polls Jira once when it starts. After that, it polls at each wall-clock multiple of `INTERVAL` seconds. With the default of 300, it polls at n:00, n:05, ..., n:55.
 
@@ -133,11 +142,11 @@ JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/scripts/track.sh" watch
 
 ## 4. On exit
 
-Handle the events of "On exit" and these events. Then start the watch again (step 3).
+Handle the events of "On exit", with the rules of "Grace period", and these events. Then start the watch again (step 3).
 
 **`CARDS ADDED: <KEY> ...`**: new cards at the top of the tree. Create a session for each key that has no session (see "New card").
 
-**`CARDS REMOVED: <KEY> ...`**: no role keeps these cards any more. For example the user does not watch a card any more, a card is done, a `jql.txt` line does not find a card any more, or an ancestor card has no tracked card below it any more. Report each key (see "Removed card").
+**`CARDS REMOVED: <KEY> ...`**: no role keeps these cards any more. For example the user does not watch a card any more, a `jql.txt` line does not find a card any more, an ancestor card has no tracked card below it any more, or the grace period of a done card ends (see "Done cards"). A done card gets `CARDS DONE` first. Report each key (see "Removed card").
 
 **`CARDS IN LIVE: <KEY> ...`**: `jira:live` now tracks these cards, so this skill stops. Report each key as stale (see "Removed card"), and say that `jira:live` tracks the card now.
 

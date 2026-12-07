@@ -42,6 +42,12 @@ case "$url" in
         else
           body="$(cat "$FAKE_DIR/subtasks.json")"
         fi ;;
+      "key in"*"AND statusCategory = Done")
+        items=""
+        for k in $(echo "$jql" | sed -e 's/^key in (//' -e 's/).*//' | tr ',' ' '); do
+          grep -qx "$k" "$FAKE_DIR/done.txt" 2>/dev/null && items+="{\"key\":\"$k\"},"
+        done
+        body="{\"issues\":[${items%,}],\"isLast\":true}" ;;
       "key in"*)
         if [ "$fields" = parent,issuetype ]; then
           items=""

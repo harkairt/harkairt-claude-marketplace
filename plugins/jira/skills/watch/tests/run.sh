@@ -208,4 +208,39 @@ watched $keys
 run_watch
 check "30 watched cards are below the default limit of 50" '! has "QUERY TOO BROAD" && [ "$(sub tracked | grep -c .)" = 30 ]'
 
+flat_case() {
+  new_case "$1"
+  printf 'X-1 -\n' >> "$FAKE_DIR/parents.txt"
+  watched X-1
+  run_watch
+  watched
+}
+
+echo "# done cards"
+flat_case openleave
+run_watch
+check "a card that leaves while open gets CARDS REMOVED at once" 'has "CARDS REMOVED: X-1" && ! has "CARDS DONE"'
+
+flat_case doneleave
+echo X-1 > "$FAKE_DIR/done.txt"
+run_watch
+check "a card that leaves as done gets CARDS DONE, not CARDS REMOVED" 'has "CARDS DONE: X-1" && ! has "CARDS REMOVED"'
+check "a done card in its grace period keeps its tree line" '[ "$(sub tree)" = "X-1 matched -" ]'
+comment X-1 9 "after done"
+echo '{"issues":[{"key":"X-1"}],"isLast":true}' > "$FAKE_DIR/keys.json"
+run_watch
+check "a done card in its grace period reports a new comment" 'has "NEW COMMENT X-1 id=9 by Ann: after done" && ! has "CARDS DONE"'
+fake_clock $(( $(date +%s) + 8 * 86400 ))
+run_watch
+check "the end of the grace period gives CARDS REMOVED" 'has "CARDS REMOVED: X-1" && [ -z "$(sub tracked)" ]'
+
+flat_case doneback
+echo X-1 > "$FAKE_DIR/done.txt"
+run_watch
+watched X-1
+run_watch
+watched
+run_watch
+check "a card that comes back leaves its grace period, and a new leave as done gives a new CARDS DONE" 'has "CARDS DONE: X-1"'
+
 finish

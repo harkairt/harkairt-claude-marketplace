@@ -24,7 +24,7 @@ The home of this skill is `${CLAUDE_PLUGIN_DATA}/live`. The `projects/...` paths
   Each card that an email or a query finds gets one sub-session, the same as a listed card.
 - `projects/<project>/child-brief.md` is optional. It holds rules that every sub-session gets in its brief.
 - `projects/<project>/state/` is the memory of the script. Do not edit it.
-- `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600), `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line) or `DONE_GRACE_DAYS` (default 7, how many days a done subtask keeps sending updates, see "Done subtasks").
+- `projects/<project>/project.env` is optional. It overrides `JIRA_BASE`, `INTERVAL` (seconds, default 300), `INCLUDE_MINE` (default 1, set 0 to skip the user's own changes), `WATCH_FIELDS` (default `description summary status assignee priority`), `RETRY_AFTER` (seconds, default 600), `MAX_MATCHES` (default 20, the maximum number of cards for one email or query line) or `DONE_GRACE_DAYS` (default 7, how many days a done subtask or a done card of a line keeps sending updates, see "Done subtasks" and "Done cards of a line").
 
   The script polls Jira once when it starts. After that, it polls at each wall-clock multiple of `INTERVAL` seconds. With the default of 300, it polls at n:00, n:05, ..., n:55.
 
@@ -50,6 +50,15 @@ For `NEW COMMENT`, `EDITED COMMENT` and `CARD CHANGED` of a done subtask in its 
 - Add a short note to the forward that the card is done. Send the PushNotification and the user line only when a session exists.
 - Remind the user one time per host session and per key that the session can be archived. Do not archive it.
 
+## Done cards of a line
+
+A card that an email or a query line finds can be done when the line stops finding it. Such a card gets a grace period of `DONE_GRACE_DAYS` days (see "Grace period"):
+
+- The script checks the card when no line, no listed key and no `(*)` parent keeps it any more. If the card is done, the script sends `CARDS DONE`, and the grace period starts. This also applies when the user removes the line.
+- A card that leaves and is not done gets `CARDS UNMATCHED` at once.
+- At the end of the grace period, the script sends `CARDS UNMATCHED` for the card and its last line.
+- A listed key does not leave this way. It stays tracked until the user removes it from `cards.txt`.
+
 ## 1. Check the set-up
 
 `$ARGUMENTS` names the project. If it does not, ask the user. Then check the credentials (see "Credentials").
@@ -62,7 +71,7 @@ Each argument after the project is a card key, an email, or a quoted JQL query. 
 
 Do this at the start and after each card event. Find the sessions of this host (see "Sessions of this host").
 
-Get the tracked keys with `<cmd> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, and the cards that an email or a query finds. A session of a done subtask in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
+Get the tracked keys with `<cmd> tracked`. It prints one key per line: the listed keys, the open subtasks of `(*)` cards, the done subtasks of `(*)` cards that are in their grace period, the cards that an email or a query finds, and the done cards of a line in their grace period. A session of a card in its grace period is not stale. It reads only the state of the script, so it does not include the cards of a new email or query line before the watch runs.
 
 - A listed key in `cards.txt` without a session that is not dismissed (see "Dismissed cards"): create one (see "New card"). The cards of an email or a query get their sessions from the `CARDS MATCHED` event. Subtasks get their sessions from the `SUBTASK PENDING` event.
 - A session whose key is not in the `tracked` output: report it as stale (see "Removed card"). Report it once for each key per host session.
@@ -81,7 +90,7 @@ The script notices a change of `cards.txt` within 5 seconds.
 
 ## 5. On exit
 
-Handle the events of "On exit", with the rules of "Done subtasks", and these events. Then start the watch again (step 4).
+Handle the events of "On exit", with the rules of "Done subtasks" and "Grace period", and these events. Then start the watch again (step 4).
 
 **`CARDS ADDED: <KEY> ...`**: the user added these keys to `cards.txt`. Create a session for each key (see "New card").
 
@@ -89,7 +98,7 @@ Handle the events of "On exit", with the rules of "Done subtasks", and these eve
 
 **`CARDS MATCHED: <line>: <KEY> ...`**: an email or a query line of `cards.txt` finds these cards. Create a session for each key that has no session (see "New card"). Tell the user in one line which line found the cards.
 
-**`CARDS UNMATCHED: <line>: <KEY> ...`**: the email or query line does not find these cards any more, or the user removed the line. No other line tracks them. Report each key (see "Removed card").
+**`CARDS UNMATCHED: <line>: <KEY> ...`**: the email or query line does not find these cards any more, or the user removed the line. No other line tracks them. For a done card, this event comes at the end of its grace period (see "Done cards of a line"). Report each key (see "Removed card").
 
 **`QUERY TOO BROAD`**: suggest a narrower line or a higher `MAX_MATCHES` in `project.env`.
 

@@ -146,6 +146,25 @@ echo '{"issues":[]}' > "$FAKE_DIR/keys.json"
 run_watch
 check "an old 🫡 title is renamed to the plain title" 'has "TITLE P-1: P-1 - Fix login"'
 
+echo "# done cards of a query line"
+base_case donequery
+LINE='fixVersion = "1.4.0"'
+echo "$LINE" > "$PROJ/cards.txt"
+echo '{"issues":[{"key":"Q-1"}],"isLast":true}' > "$FAKE_DIR/query.json"
+run_watch
+check "the line finds the card" 'has "CARDS MATCHED: $LINE: Q-1"'
+echo '{"issues":[],"isLast":true}' > "$FAKE_DIR/query.json"
+echo Q-1 > "$FAKE_DIR/done.txt"
+run_watch
+check "a card that the line stops finding as done gets CARDS DONE, not CARDS UNMATCHED" 'has "CARDS DONE: Q-1" && ! has "CARDS UNMATCHED" && sub tracked | grep -qx Q-1'
+comment Q-1 5 "after done"
+echo '{"issues":[{"key":"Q-1"}]}' > "$FAKE_DIR/keys.json"
+run_watch
+check "a done card of a line reports a new comment" 'has "NEW COMMENT Q-1 id=5 by Ann: after done"'
+fake_clock $(( $(date +%s) + 8 * 86400 ))
+run_watch
+check "the end of the grace period gives CARDS UNMATCHED" 'has "CARDS UNMATCHED: $LINE: Q-1" && ! sub tracked | grep -qx Q-1'
+
 echo "# polls on the wall-clock marks"
 new_case marks
 env_set INTERVAL=60

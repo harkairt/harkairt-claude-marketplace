@@ -18,6 +18,7 @@ PENDING_DIR="$STATE_DIR/pending"
 SUB_DIR="$STATE_DIR/subtasks"
 Q_DIR="$STATE_DIR/queries"
 TREE="$STATE_DIR/tree"
+GRACE="$STATE_DIR/grace"
 PENDING_EVENT=SUBTASK
 [ "$MODE" = watch ] && PENDING_EVENT=CHILD
 
@@ -108,12 +109,57 @@ cards_events() {
   return 0
 }
 
+grace_over() {
+  [ $(( $(date +%s) - $1 )) -ge $((DONE_GRACE_DAYS * 86400)) ]
+}
+
+grace_keys() {
+  [ -f "$GRACE" ] && awk '{print $1}' "$GRACE" | sort -u
+  return 0
+}
+
+grace_enter() {
+  local key
+  for key in $1; do
+    grep -q "^$key " "$GRACE" 2>/dev/null || printf '%s %s left%s\n' "$key" "$(date +%s)" "${2:+ $2}" >> "$GRACE"
+  done
+}
+
+grace_drop() {
+  [ -f "$GRACE" ] || return 0
+  awk 'NR == FNR { d[$1] = 1; next } !($1 in d)' <(printf '%s\n' "$1") "$GRACE" > "$GRACE.new"
+  mv "$GRACE.new" "$GRACE"
+}
+
+grace_check() {
+  local keys hits key since state line news=""
+  : > "$GRACE.ended"
+  keys="$(grace_keys)"
+  [ -z "$keys" ] && return 0
+  hits="$(search_keys "key in ($(echo "$keys" | paste -sd, -)) AND statusCategory = Done")"
+  case $? in
+    1) return 0 ;;
+    2) hits="" ;;
+  esac
+  : > "$GRACE.new"
+  while read -r key since state line; do
+    if printf '%s\n' "$hits" | grep -qx "$key" && ! grace_over "$since"; then
+      [ "$state" = left ] && news+="$key "
+      printf '%s %s done%s\n' "$key" "$since" "${line:+ $line}" >> "$GRACE.new"
+    else
+      printf '%s%s\n' "$key" "${line:+ $line}" >> "$GRACE.ended"
+    fi
+  done < "$GRACE"
+  mv "$GRACE.new" "$GRACE"
+  [ -n "$news" ] && echo "CARDS DONE: ${news% }"
+  return 0
+}
+
 subtask_events() {
   flagged="$(tokens | flagged_of)"
   [ -z "$flagged" ] && return 0
   json="$(search "parent in ($(echo "$flagged" | paste -sd, -))" "status,parent,resolutiondate")" || return 0
   now="$(date +%s)"
-  grace=$((DONE_GRACE_DAYS * 86400))
   for parent in $flagged; do
     known="$SUB_DIR/$parent.known"
     current="$(echo "$json" | jq -r --arg p "$parent" '.issues[] | select(.fields.parent.key == $p) | "\(.key) \(if .fields.status.statusCategory.key == "done" then "done" else "open" end) \((.fields.resolutiondate // "")[0:19] | if . == "" then "" else (strptime("%Y-%m-%dT%H:%M:%S") | mktime) end)"' | sort)"
@@ -140,7 +186,7 @@ subtask_events() {
           ;;
         *)
           [ -z "$since" ] && since="${resolved:-$now}"
-          if [ $((now - since)) -ge "$grace" ]; then
+          if grace_over "$since"; then
             [ "$prev" = "done" ] && echo "SUBTASK RETIRED: $parent $key"
             next+="$key retired"$'\n'
           else
@@ -176,20 +222,23 @@ pending_events() {
   return 0
 }
 
+live_held() {
+  [ -f "$SNAP" ] && strip_flag < "$SNAP"
+  for f in "$SUB_DIR"/*.known; do
+    [ -f "$f" ] && awk '$2 == "open" || $2 == "done" {print $1}' "$f"
+  done
+  for f in "$Q_DIR"/*.known; do
+    [ -f "$f" ] && cat "$f"
+  done
+  return 0
+}
+
 tracked_keys() {
   if [ "$MODE" = watch ]; then
     [ -f "$TREE" ] && awk '{print $1}' "$TREE" | sort -u
     return 0
   fi
-  {
-    [ -f "$SNAP" ] && strip_flag < "$SNAP"
-    for f in "$SUB_DIR"/*.known; do
-      [ -f "$f" ] && awk '$2 == "open" || $2 == "done" {print $1}' "$f"
-    done
-    for f in "$Q_DIR"/*.known; do
-      [ -f "$f" ] && cat "$f"
-    done
-  } | grep -v '^$' | sort -u
+  { live_held; grace_keys; } | grep -v '^$' | sort -u
 }
 
 watch_keys() {
@@ -207,10 +256,7 @@ once() {
 }
 
 unmatched() {
-  line="$1"
-  gone="$(setdiff "$2" "$(tracked_keys)" | tr '\n' ' ')"
-  [ -n "$gone" ] && echo "CARDS UNMATCHED: $line: ${gone% }"
-  return 0
+  grace_enter "$(setdiff "$2" "$(live_held)")" "$1"
 }
 
 search_rows() {
@@ -296,6 +342,11 @@ query_events() {
     rm -f "$Q_DIR/$id".*
     [ "$MODE" = live ] && [ -n "$old" ] && unmatched "$line" "$old"
   done
+  [ "$MODE" = live ] || return 0
+  grace_drop "$(live_held)"
+  grace_check
+  awk '{ k = $1; sub(/^[^ ]+ ?/, ""); if (!($0 in s)) o[++n] = $0; s[$0] = s[$0] " " k }
+    END { for (i = 1; i <= n; i++) print "CARDS UNMATCHED: " o[i] ":" s[o[i]] }' "$GRACE.ended"
   return 0
 }
 
@@ -399,6 +450,12 @@ watch_events() {
   cat "$STATE_DIR/children" >> "$STATE_DIR/parents"
   build_tree "$matches" "$skip" "$STATE_DIR/parents" "$(awk '{print $1}' "$STATE_DIR/children" | sort -u)" "$qkeys" > "$TREE.new"
   [ -f "$TREE" ] || : > "$TREE"
+  held="$(awk '{print $1}' "$TREE.new")"
+  grace_drop "$(printf '%s\n%s\n' "$held" "$skip")"
+  grace_enter "$(setdiff "$(setdiff "$(awk '{print $1}' "$TREE")" "$held")" "$skip")"
+  done_cards="$(grace_check)"
+  awk 'NR == FNR { g[$1] = 1; next } ($1 in g)' <(grace_keys) "$TREE" >> "$TREE.new"
+  sort -o "$TREE.new" "$TREE.new"
   now="$(date +%s)"
   added=""
   while read -r key role parent; do
@@ -421,6 +478,7 @@ watch_events() {
   removed="$(setdiff "$gone" "$skip" | tr '\n' ' ')"
   mv "$TREE.new" "$TREE"
   [ -n "$added" ] && echo "CARDS ADDED: ${added% }"
+  [ -n "$done_cards" ] && echo "$done_cards"
   [ -n "$removed" ] && echo "CARDS REMOVED: ${removed% }"
   [ -n "$to_live" ] && echo "CARDS IN LIVE: ${to_live% }"
   return 0

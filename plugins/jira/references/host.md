@@ -85,9 +85,26 @@ Read the output file. Each line is one event. Some events have indented lines be
 
 **Stuck event: `<PARENT> <KEY>`**: 3 tries did not create the session. Tell the user. Do not create a flat session. The user decides.
 
+**`CARDS DONE: <KEY> ...`**: these cards are done, and nothing keeps them in the card set any more. Their grace period starts now (see "Grace period"). If a session for a key exists, tell the user in one line that the card is done and that its session gets updates for `DONE_GRACE_DAYS` more days. Do not archive the session. If no session exists, do nothing.
+
 **`TITLE <KEY>: <title>`**: the title for the key changed (see "Session titles"). Handle it after the events that create sessions. If the session of the key exists and its title differs, rename it to `<title>` with `set_session_title`. Rename it silently, with no user line and no PushNotification. If no session exists, do nothing: the session gets the title when it is created.
 
 **`WATCHER ERROR ...`**: the set-up is wrong. Tell the user and do not restart in a loop.
+
+## Grace period
+
+A relevant answer can arrive after a card is done. So a done card that leaves the card set keeps sending updates for `DONE_GRACE_DAYS` days (default 7). The SKILL.md says which cards get a grace period.
+
+- The script sends `CARDS DONE` when it first sees the card leave as done. The grace period starts then. A card that leaves and is not done gets the removal event at once.
+- In the grace period, the card stays in the `tracked` output and keeps its title. Its session is not stale. The script reports its comments and changes as for any other card.
+- If the card comes back into the card set, the grace period stops. The card is a normal card again.
+- At the end, the script sends the removal event of the SKILL.md. Handle it as for any removed card (see "Removed card").
+
+A card is in its grace period from its `CARDS DONE` event to its removal event. For `NEW COMMENT`, `EDITED COMMENT` and `CARD CHANGED` of such a card:
+
+- Act only when a session for the key exists. If no session exists, ignore the event and create no session.
+- Add a short note to the forward that the card is done.
+- The rules of "Dismissed cards" stay the same.
 
 ## New card
 
