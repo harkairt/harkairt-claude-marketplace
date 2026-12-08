@@ -122,13 +122,17 @@ fake_clock() {
 
 run_watch() {
   OUT="$CASE/out.$RANDOM"
+  # Own process group: a kill of the parent alone lets it fork its next $(...) step, which then races the next run on the state files.
+  set -m
   PATH="$CASE/bin:$WORK/bin:$PATH" bash "$SCRIPT" "$MODE" p > "$OUT" 2>&1 &
   local pid=$! i=0
+  set +m
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
   if kill -0 "$pid" 2>/dev/null; then
-    pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    kill -- -"$pid" 2>/dev/null; wait "$pid" 2>/dev/null
     echo "NO EVENT" > "$OUT"
   fi
+  while kill -- -"$pid" 2>/dev/null; do sleep 0.05; done
 }
 
 sub() {
