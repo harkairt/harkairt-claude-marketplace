@@ -1,10 +1,10 @@
 ---
 name: reply
-description: Reply to a Jira Cloud comment as a threaded reply under it. The Atlassian MCP add-comment tool has no parent parameter and can only post top-level comments. Use when the user wants to reply to a Jira comment, or gives a link with `focusedCommentId`.
-argument-hint: '<KEY> <comment id | focusedCommentId link> [text]'
+description: Post any Jira Cloud comment, top-level or as a threaded reply, with links, mentions and formatting. Use for every Jira comment, never the Atlassian MCP `addOrEditJiraIssueComment` tool. Use when the user wants to comment on a card, reply to a comment, or gives a link with `focusedCommentId`.
+argument-hint: '<KEY | card link> [comment id | focusedCommentId link] [text]'
 ---
 
-The script posts the reply with `POST {JIRA_BASE}/rest/api/3/issue/<KEY>/comment` and a `parentId` field. `parentId` is not in the documented API (source: https://community.developer.atlassian.com/t/how-to-add-threaded-comments-in-jira-cloud-using-rest-api/92545). Jira threads have one level: a reply to a reply fails. So the script reads the parent first, and when the parent is a reply, it posts under the root comment of that reply.
+The script posts with `POST {JIRA_BASE}/rest/api/3/issue/<KEY>/comment`. A reply adds a `parentId` field. `parentId` is not in the documented API (source: https://community.developer.atlassian.com/t/how-to-add-threaded-comments-in-jira-cloud-using-rest-api/92545). Jira threads have one level: a reply to a reply fails. So for a reply the script reads the parent first, and when the parent is a reply, it posts under the root comment of that reply.
 
 ## 1. Check the set-up
 
@@ -16,55 +16,60 @@ umask 077; mkdir -p "${CLAUDE_PLUGIN_DATA}"; read "e?Atlassian email: "; read -s
 
 The user creates the token at https://id.atlassian.com/manage-profile/security/api-tokens.
 
-`credentials.env` holds `JIRA_EMAIL` and `JIRA_API_TOKEN`. `JIRA_BASE` (for example `https://example.atlassian.net`) is optional there: the script takes the base URL from the parent link.
+`credentials.env` holds `JIRA_EMAIL` and `JIRA_API_TOKEN`. `JIRA_BASE` (for example `https://example.atlassian.net`) is optional there: the script also takes the base URL from a card link or a `focusedCommentId` link.
 
 ## 2. Get the approval
 
-A reply is public to everyone on the card. Show the user the exact final text with its links and mentions, the card key and the parent comment (author and first words). If the given comment is a reply, name its root as the parent: the reply goes there. Post only after a clear yes to that exact text. A change to the text needs a new yes.
+A comment is public to everyone on the card. Show the user the exact final text with its links and mentions, the card key, and for a reply the parent comment (author and first words). If the given comment is a reply, name its root as the parent: the reply goes there. Post only after a clear yes to that exact text. A change to the text needs a new yes.
 
 For each mention, get the accountId of the person from Jira. First use the accountId of the assignee, the reporter or a comment author on the card. Else look it up by name or email: call the Atlassian MCP tool `executeRead` with `name: "lookupJiraAccountId"`, `cloudId: "<host>"` (top-level, not in `inputs`) and `inputs: {query: "<name or email>"}`. Use the accountId only when exactly one active person matches. If you cannot find the accountId, ask the user. Never guess one.
 
-## 3. Post the plain version
-
-The script can set the parent, but it sends only plain text. So it posts the plain version of the approved text: the same words, with each link as its visible text and each mention as `@Display Name`. Remove all other markup (bold, italic, code). Write each list item as a line that starts with `- `.
-
-Pass the full link `https://<host>/browse/<KEY>?focusedCommentId=<id>` as `<parent>`: the script takes the base URL from it, and fails when its key is not `<KEY>`. Without the link, ask the user for it. A bare numeric comment id works only when `credentials.env` has `JIRA_BASE`. Pass the text on stdin with a quoted heredoc, so the shell changes nothing in it:
+## 3. Post
 
 ```bash
-JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/reply/scripts/reply.sh" <KEY> <parent> - <<'EOF'
-<text>
+JIRA_DATA="${CLAUDE_PLUGIN_DATA}" "${CLAUDE_PLUGIN_ROOT}/skills/reply/scripts/reply.sh" [--adf] [--parent <parent>] <card> - <<'EOF'
+<body>
 EOF
 ```
 
-The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. A blank line starts a new paragraph. A single newline is a line break. The script sends all characters as literal text.
+- `<card>`: the card link `https://<host>/browse/<KEY>`, or the bare `<KEY>` when `credentials.env` has `JIRA_BASE`.
+- `--parent <parent>`: only for a reply. Pass the full link `https://<host>/browse/<KEY>?focusedCommentId=<id>`: the script takes the base URL from it, and fails when its key is not `<KEY>`. A bare numeric comment id works only with a base from the card link or `JIRA_BASE`. Without `--parent`, the script posts a top-level comment.
+- The script does not receive `CLAUDE_PLUGIN_DATA` from Claude Code, so the command passes it as `JIRA_DATA`. The quoted heredoc keeps the shell from changing the body.
 
-- Exit 0: stdout is the Markdown link to the new reply, `[<KEY> 💬 <id>](https://<host>/browse/<KEY>?focusedCommentId=<id>)`. The `<id>` is the comment id of the reply. If the approved text has no markup (links, mentions, bold, italic, lists, code), go to step 6.
-- Exit 3: Jira ignored `parentId` and created a top-level comment. stderr has its link. Tell the user. Do not post again and do not edit it.
-- Other non-zero exit: stderr has the HTTP status and the answer of Jira, a curl error, or an input error. Tell the user. After a curl error (for example a timeout), Jira can have the reply: check the card before you post again.
+Pick the body by the approved text:
 
-## 4. Add the formatting
+- **Plain text** (no links, mentions, bold, code or lists): leave out `--adf` and pass the text. A blank line starts a new paragraph. A single newline is a line break. The script sends all characters as literal text.
+- **Formatted text**: pass `--adf` and one ADF (Atlassian Document Format) doc as JSON. The script checks that it is a JSON object with `"type": "doc"` and posts it as it is, in one post. These shapes work:
 
-Edit the new reply with the Atlassian MCP tool `addOrEditJiraIssueComment`: `cloudId: "<host>"`, `issueIdOrKey: "<KEY>"`, `commentId: "<id>"`, and `commentBody` set to the full approved text, as Markdown or HTML (see below). The edit replaces the whole body.
+```json
+{"type": "doc", "version": 1, "content": [
+  {"type": "paragraph", "content": [
+    {"type": "mention", "attrs": {"id": "<accountId>", "text": "@Display Name"}},
+    {"type": "text", "text": " see "},
+    {"type": "text", "text": "the PR", "marks": [{"type": "link", "attrs": {"href": "https://..."}}]},
+    {"type": "hardBreak"},
+    {"type": "text", "text": "bold", "marks": [{"type": "strong"}]},
+    {"type": "text", "text": "track.sh", "marks": [{"type": "code"}]}
+  ]},
+  {"type": "bulletList", "content": [
+    {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "item"}]}]}
+  ]}
+]}
+```
 
-- Without a mention: send Markdown. A link is `[text](url)`.
-- With a mention: Markdown cannot hold a mention, so send the whole body as HTML with `contentFormat: "html"`. These shapes work:
-  - paragraph: `<p>…</p>`
-  - link: `<a href="url">text</a>`
-  - mention: `<span data-type="mention" data-user-id="<accountId>">@Display Name</span>`
-  - bold: `<strong>…</strong>`
-  - inline code: `<code>…</code>`
-  - list: `<ul><li><p>…</p></li></ul>`
+  A text node holds no newline and is never empty. A numbered list is `orderedList` with the same `listItem` content.
 
-  For other shapes, call `executeRead` with `name: "getContentFormatGuide"`, `cloudId: "<host>"` and `inputs: {toolName: "addOrEditJiraIssueComment"}`.
+Exit codes:
 
-If the edit fails, the plain reply stays on the card. Tell the user, with the link from step 3. Do not post again.
+- Exit 0: stdout is the Markdown link to the new comment, `[<KEY> 💬 <id>](https://<host>/browse/<KEY>?focusedCommentId=<id>)`.
+- Exit 3 (reply only): Jira ignored `parentId` and created a top-level comment. stderr has its link. Tell the user. Do not post again.
+- Exit 2: input error (bad arguments, no base URL, a `--adf` body that is not an ADF doc). Nothing was sent. Fix the input and post.
+- Other non-zero exit: stderr has the HTTP status and the answer of Jira, or a curl error. Tell the user. After a curl error (for example a timeout), Jira can have the comment: check the card before you post again.
 
-## 5. Check the thread
+## 4. Check the stored body
 
-Read the comments of the card with `listJiraIssueComments` (`orderBy: "-created"`, `view: "full"`, `responseContentFormat: "html"`) and find comment `<id>`. Its `parentId` must be the parent from step 3. If the `parentId` is gone, tell the user that the edit moved the reply out of the thread. Do not post again.
+Only for an `--adf` post with mentions or links: read the comments of the card with `listJiraIssueComments` (`orderBy: "-created"`, `view: "full"`) and find comment `<id>`. Tell the user about each mention, link or format that is missing. Do not post again.
 
-Compare the stored body with the body you sent. Tell the user about each mention, link or format that is missing.
+## 5. Report
 
-## 6. Report
-
-Give the user the link to the reply. Tell the user about each note on stderr, for example that the script posted under the root of the given comment.
+Give the user the link to the comment. Tell the user about each note on stderr, for example that the script posted under the root of the given comment.

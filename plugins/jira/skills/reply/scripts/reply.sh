@@ -2,47 +2,93 @@
 set -u
 
 DATA="${JIRA_DATA:?set JIRA_DATA to the data directory of the jira plugin}"
-USAGE="usage: reply.sh <KEY> <parent-comment-id | focusedCommentId URL> [text | -]"
-KEY="${1:?$USAGE}"
-PARENT="${2:?$USAGE}"
+USAGE="usage: reply.sh [--adf] [--parent <comment id | focusedCommentId link>] <KEY | card link> [text | -]"
+ADF=0
+PARENT=""
+POS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --adf) ADF=1 ;;
+    --parent) [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }; PARENT="$2"; shift ;;
+    --parent=*) PARENT="${1#--parent=}" ;;
+    *) POS+=("$1") ;;
+  esac
+  shift
+done
+[ "${#POS[@]}" -ge 1 ] && [ "${#POS[@]}" -le 2 ] || { echo "$USAGE" >&2; exit 2; }
+
+KEY="${POS[0]}"
 LINK_BASE=""
-if [[ "$PARENT" =~ ^(https?://[^/?#]+)/browse/([^/?#]+)\?(.*&)?focusedCommentId=([0-9]+) ]]; then
+if [[ "$KEY" =~ ^(https?://[^/?#]+)/browse/([^/?#]+)(\?(.*))?$ ]]; then
   LINK_BASE="${BASH_REMATCH[1]}"
-  LINK_KEY="${BASH_REMATCH[2]}"
-  PARENT="${BASH_REMATCH[4]}"
-  [ "$LINK_KEY" = "$KEY" ] || { echo "the link is a comment of $LINK_KEY, not of $KEY" >&2; exit 2; }
+  KEY="${BASH_REMATCH[2]}"
+  [[ "${BASH_REMATCH[4]}" =~ (^|&)focusedCommentId= ]] && { echo "that is a comment link; to reply to it, pass it with --parent" >&2; exit 2; }
 fi
-[[ "$PARENT" =~ ^[0-9]+$ ]] || { echo "the parent must be a comment id or a focusedCommentId link: $2" >&2; exit 2; }
+[[ "$KEY" =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] || { echo "not a card key or card link: ${POS[0]}" >&2; exit 2; }
+
+if [ -n "$PARENT" ]; then
+  given_arg="$PARENT"
+  if [[ "$PARENT" =~ ^(https?://[^/?#]+)/browse/([^/?#]+)\?(.*&)?focusedCommentId=([0-9]+) ]]; then
+    LINK_BASE="${BASH_REMATCH[1]}"
+    LINK_KEY="${BASH_REMATCH[2]}"
+    PARENT="${BASH_REMATCH[4]}"
+    [ "$LINK_KEY" = "$KEY" ] || { echo "the link is a comment of $LINK_KEY, not of $KEY" >&2; exit 2; }
+  fi
+  [[ "$PARENT" =~ ^[0-9]+$ ]] || { echo "the parent must be a comment id or a focusedCommentId link: $given_arg" >&2; exit 2; }
+fi
 
 . "$DATA/credentials.env"
 : "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"
 : "${JIRA_API_TOKEN:?set JIRA_API_TOKEN in credentials.env}"
 [ -n "$LINK_BASE" ] && JIRA_BASE="$LINK_BASE"
-[ -n "${JIRA_BASE:-}" ] || { echo "no Jira base URL: pass the full focusedCommentId link as the parent, or add JIRA_BASE to credentials.env" >&2; exit 2; }
+[ -n "${JIRA_BASE:-}" ] || { echo "no Jira base URL: pass a card link or a focusedCommentId link, or add JIRA_BASE to credentials.env" >&2; exit 2; }
 
-if [ "${3:--}" = - ]; then TEXT="$(cat)"; else TEXT="$3"; fi
-[ -n "${TEXT//[[:space:]]/}" ] || { echo "the reply text is empty" >&2; exit 2; }
+if [ "${POS[1]:--}" = - ]; then TEXT="$(cat)"; else TEXT="${POS[1]}"; fi
+[ -n "${TEXT//[[:space:]]/}" ] || { echo "the comment text is empty" >&2; exit 2; }
 
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 
 build_body() {
   if command -v jq > /dev/null; then
-    jq -n --argjson parent "$PARENT" --arg text "$TEXT" '
-      def para: {type: "paragraph", content: (split("\n") | map([{type: "hardBreak"}, {type: "text", text: .}]) | add | .[1:])};
-      {parentId: $parent, body: {type: "doc", version: 1,
-        content: [$text | sub("^\\s+"; "") | sub("\\s+$"; "") | splits("\n[ \t]*(\n[ \t]*)+") | para]}}'
+    if [ "$ADF" = 1 ]; then
+      jq -n --arg parent "$PARENT" --arg doc "$TEXT" '
+        ($doc | try fromjson catch null) as $d
+        | if ($d | type) == "object" and $d.type == "doc" then
+            {body: ($d | .version //= 1)} + (if $parent == "" then {} else {parentId: ($parent | tonumber)} end)
+          else error("the --adf input must be a JSON object with \"type\": \"doc\"") end'
+    else
+      jq -n --arg parent "$PARENT" --arg text "$TEXT" '
+        def para: {type: "paragraph", content: (split("\n") | map([{type: "hardBreak"}, {type: "text", text: .}]) | add | .[1:])};
+        (if $parent == "" then {} else {parentId: ($parent | tonumber)} end)
+        + {body: {type: "doc", version: 1,
+          content: [$text | sub("^\\s+"; "") | sub("\\s+$"; "") | splits("\n[ \t]*(\n[ \t]*)+") | para]}}'
+    fi
   else
     python3 -I -c '
 import json, re, sys
-def para(p):
-    content = []
-    for line in p.split("\n"):
-        content += [{"type": "hardBreak"}, {"type": "text", "text": line}]
-    return {"type": "paragraph", "content": content[1:]}
-paras = re.split(r"\n[ \t]*(?:\n[ \t]*)+", sys.argv[2].strip())
-print(json.dumps({"parentId": int(sys.argv[1]), "body": {"type": "doc", "version": 1, "content": [para(p) for p in paras]}}))
-' "$PARENT" "$TEXT"
+parent, text, adf = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+if adf:
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict) or doc.get("type") != "doc":
+        sys.exit("the --adf input must be a JSON object with \"type\": \"doc\"")
+    doc.setdefault("version", 1)
+else:
+    def para(p):
+        content = []
+        for line in p.split("\n"):
+            content += [{"type": "hardBreak"}, {"type": "text", "text": line}]
+        return {"type": "paragraph", "content": content[1:]}
+    paras = re.split(r"\n[ \t]*(?:\n[ \t]*)+", text.strip())
+    doc = {"type": "doc", "version": 1, "content": [para(p) for p in paras]}
+out = {"body": doc}
+if parent:
+    out["parentId"] = int(parent)
+print(json.dumps(out))
+' "$PARENT" "$TEXT" "$ADF"
   fi
 }
 
@@ -67,19 +113,25 @@ call() {
   esac
 }
 
-given="$PARENT"
-parent_body="$(call "$JIRA_BASE/rest/api/3/issue/$KEY/comment/$PARENT")" || exit 1
-root="$(field parentId <<< "$parent_body")"
-[ -n "$root" ] && PARENT="$root"
+build_body > "$TMP" || exit 2
 
-build_body > "$TMP" || exit 1
+root=""
+if [ -n "$PARENT" ]; then
+  given="$PARENT"
+  parent_body="$(call "$JIRA_BASE/rest/api/3/issue/$KEY/comment/$PARENT")" || exit 1
+  root="$(field parentId <<< "$parent_body")"
+  if [ -n "$root" ]; then
+    PARENT="$root"
+    build_body > "$TMP" || exit 2
+  fi
+fi
 
 body="$(call -X POST -H "Content-Type: application/json" --data-binary "@$TMP" \
   "$JIRA_BASE/rest/api/3/issue/$KEY/comment")" || exit 1
 
 id="$(field id <<< "$body")"
 link="[$KEY 💬 $id]($JIRA_BASE/browse/$KEY?focusedCommentId=$id)"
-if [ -z "$(field parentId <<< "$body")" ]; then
+if [ -n "$PARENT" ] && [ -z "$(field parentId <<< "$body")" ]; then
   printf 'Jira ignored parentId and created a top-level comment, not a reply: %s\n' "$link" >&2
   exit 3
 fi
