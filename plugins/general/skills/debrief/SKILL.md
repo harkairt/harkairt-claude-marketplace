@@ -1,6 +1,7 @@
 ---
 name: debrief
-description: Debrief the user - read every source of the current work fresh and write one reply that a reader who missed the conversation can act on. Use when the user asks for a debrief, a catch-up, or where the work stands.
+description: Read every source of the current work fresh and write one reply that a cold reader can act on - where the work stands, decisions made and needed, next steps.
+disable-model-invocation: true
 ---
 
 A **debrief** is the opposite of a brief: complete, not short. Write it for a **cold reader**: a person who knows the product from the user's side, did not follow this conversation, and has only this reply and its links. After the debrief, the cold reader knows where the work stands, what is open, which decisions wait, and what comes next.
@@ -8,6 +9,8 @@ A **debrief** is the opposite of a brief: complete, not short. Write it for a **
 ## Fresh reads
 
 The conversation holds **stale** copies of each source: earlier reads, summaries, and the instruction files loaded at session start. Use them as leads to find sources, not as evidence. Each claim in the debrief comes from a **fresh read** made now. If a fresh read differs from what the conversation says, the fresh read wins, and the debrief names the change.
+
+The fresh reads run in subagents. Only the current state and the changes come back, so the conversation holds no second copy of a source.
 
 ## 1. List the sources
 
@@ -25,13 +28,15 @@ The list is done when it holds every source that the conversation names or that 
 
 ## 2. Read each source fresh
 
-Spawn subagents in one message, one per group of sources, so that they run in parallel. Give each subagent what the conversation last knew about its sources. Tell it to return the current state with evidence (a link or `file:line`) and what changed since.
+Spawn subagents in one message, one per group of sources, so that they run in parallel. Give each subagent what the conversation last knew about its sources. Tell it to return the current state with evidence (a link or `file:line`) and what changed since, not the source text.
+
+For the instruction files, give the subagent the session start time. A file with no change since then (its modification time, or `git log` of its repo) returns "unchanged". A changed file returns only its changed lines.
 
 If a source cannot be read, mark it as not verified and say what is missing. The step is done when each source is read or marked.
 
 ## 3. Apply changed instructions
 
-If an instruction file changed since session start, follow the new version from now on. List the change in the debrief.
+If an instruction file changed since session start, follow its changed lines from now on. List the change in the debrief.
 
 ## 4. Sort the decisions
 
