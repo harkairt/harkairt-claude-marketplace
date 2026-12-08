@@ -73,3 +73,7 @@ Only for an `--adf` post with mentions or links: read the comments of the card w
 ## 5. Report
 
 Give the user the link to the comment. Tell the user about each note on stderr, for example that the script posted under the root of the given comment.
+
+## Edit a posted comment
+
+Edit with the Atlassian MCP tool `addOrEditJiraIssueComment` and its `commentId`; for mentions, send HTML with `contentFormat: "html"`. The edit replaces the whole body and needs a new yes. A plugin hook blocks the tool without `commentId`.

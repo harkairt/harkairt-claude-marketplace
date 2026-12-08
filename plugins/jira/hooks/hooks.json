@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__.*__addOrEditJiraIssueComment$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/block-mcp-comment-add.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
