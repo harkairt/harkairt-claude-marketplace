@@ -6,6 +6,7 @@ In this file:
 
 - `<data>` is the data directory and `<root>` is the plugin directory of the `jira` plugin. The SKILL.md gives both as real paths. Always write the real paths in commands, also in a command for the user.
 - `<cmd>` is the command from the SKILL.md: `JIRA_DATA="<data>" "<root>/scripts/track.sh" <mode> <project>`. `<cmd> titles` adds `titles` at the end.
+- `<url>` is the link to the card in Jira. Get it with `<cmd> url <KEY>`, one time per key. The script reads `JIRA_BASE`, so you do not read `credentials.env`.
 - The pending event is `SUBTASK PENDING` in `live` and `CHILD PENDING` in `watch`. The stuck event is `SUBTASK STUCK` or `CHILD STUCK`.
 
 ## The host
@@ -70,9 +71,9 @@ Read the output file. Each line is one event. Some events have indented lines be
 **`NEW COMMENT <KEY> id=<id> by <name>: <text>`** and **`EDITED COMMENT ...`**
 1. Tell the user in one line: card, author, first words.
 2. Send a PushNotification when the author is someone else.
-3. Forward it to the session of the card with SendMessage. If no session exists, do nothing.
+3. Forward it to the session of the card with SendMessage. Add the tab line at the end (see "Card tab"). If no session exists, do nothing.
 
-**`CARD CHANGED <KEY> by <name>: <change>`**: the description, summary, status, assignee or priority changed. A description change comes with `-` (removed) and `+` (added) lines. Handle it as a comment: tell the user in one line what changed, for example "added requirement: ...", push when the author is someone else, and forward the full text to the session of the card.
+**`CARD CHANGED <KEY> by <name>: <change>`**: the description, summary, status, assignee or priority changed. A description change comes with `-` (removed) and `+` (added) lines. Handle it as a comment: tell the user in one line what changed, for example "added requirement: ...", push when the author is someone else, and forward the full text with the tab line to the session of the card.
 
 **`QUERY TOO BROAD: <query> (<n>+ cards, limit <MAX>)`**: the query finds more than `MAX_MATCHES` cards. The script does not change the cards of this query until it finds fewer. Tell the user and suggest a fix (the SKILL.md says which). The script sends this event one time while the query stays too broad.
 
@@ -105,7 +106,7 @@ A relevant answer can arrive after a card is done. So a done card that leaves th
 A card is in its grace period from its `CARDS DONE` event to its removal event. For `NEW COMMENT`, `EDITED COMMENT` and `CARD CHANGED` of such a card:
 
 - Act only when a session for the key exists. If no session exists, ignore the event and create no session.
-- Add a short note to the forward that the card is done.
+- Add a short note to the forward that the card is done. The tab line stays (see "Card tab").
 - The rules of "Dismissed cards" stay the same.
 
 ## New card
@@ -113,8 +114,24 @@ A card is in its grace period from its `CARDS DONE` event to its removal event. 
 1. Read the card summary and description with the Atlassian tools.
 2. Start a sub-session with `start_session`. Use `initiation: "user_asked"`, because the user asked for this card. Use `context: "fresh"` and `use_worktree: false`. Use `model: "claude-opus-5-5"` (Opus 5.5), so that the sub-session does not inherit the model of the host. `start_session` ignores a model that costs more than the model of the host. So after the start, read the model of the new session with `get_session`. If it is not `claude-opus-5-5`, set it with `set_session_model`.
 3. Give the session the title of its key (see "Session titles"). Rename the session with `set_session_title` when `start_session` names it otherwise.
-4. The brief must say that the sub-session owns this card for communication and description work only, and writes no code. It reads the card, reports what the card asks, its state and open questions, and drafts messages. It never edits or comments on Jira and never sends a message without a clear yes from the user. If the host forwards a comment or a change that this sub-session started (for example a comment that it drafted and the user posted), the sub-session replies only "Changes Confirmed 👍". It adds more text only when open areas remain, and then names only those areas. A `<side-sessions-event>` note from a sub-session that it started is for the record only: it ends that turn at once, with no text, so that the note wakes no session higher in the tree. Add the rules from `projects/<project>/child-brief.md` when the file exists. The SKILL.md can add more rules.
+4. The brief must say that the sub-session owns this card for communication and description work only, and writes no code. It reads the card, reports what the card asks, its state and open questions, and drafts messages. It never edits or comments on Jira and never sends a message without a clear yes from the user. If the host forwards a comment or a change that this sub-session started (for example a comment that it drafted and the user posted), the sub-session replies only "Changes Confirmed 👍". It adds more text only when open areas remain, and then names only those areas. A `<side-sessions-event>` note from a sub-session that it started is for the record only: it ends that turn at once, with no text, so that the note wakes no session higher in the tree. Add the brief rules of "Card tab" with the real `<url>`. Add the rules from `projects/<project>/child-brief.md` when the file exists. The SKILL.md can add more rules.
 5. Tell the user in one line that the card is tracked and which session handles it.
+
+## Card tab
+
+Each card session shows its card in the built-in browser of the app (the browser pane, tools `mcp__Claude_Browser__*`).
+
+Brief rules for a new card session:
+
+- On the first turn, open `<url>` with `preview_start` and `url`. It opens the card in its own tab.
+- If the page goes to a sign-in page (its host is not the host of `<url>`, for example `id.atlassian.com`), tell the user one time to sign in to Jira in the browser pane. Do not try to sign in.
+- If this session has no browser tools, tell the user one time. Then continue without the browser.
+- To find the tab of the card: `tabs_context` gives only the origin of each tab. For a tab on the host of `<url>`, read `location.href` with `javascript_tool`. The tab shows the card when its path is `/browse/<KEY>` or its URL has `selectedIssue=<KEY>`.
+- Do not navigate a tab that shows another card. Open a new tab.
+
+The tab line goes at the end of each forward of `NEW COMMENT`, `EDITED COMMENT` and `CARD CHANGED`. With it, a session with an older brief also gets its tab. Use the real `<url>` and `<KEY>`:
+
+> Card tab: `<url>`. If no browser tab shows `<KEY>`, open it with `preview_start`, with no question, unless a Jira sign-in page is open.
 
 ## Removed card
 

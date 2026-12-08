@@ -2,7 +2,7 @@
 set -u
 
 DATA="${JIRA_DATA:?set JIRA_DATA to the data directory of the jira plugin}"
-USAGE="usage: track.sh <live|watch> <project> [ack <KEY> | pending | tracked | titles | tree]"
+USAGE="usage: track.sh <live|watch> <project> [ack <KEY> | pending | tracked | titles | tree | url <KEY>]"
 SELF="${BASH_SOURCE[0]}"
 MODE="${1:?$USAGE}"
 case "$MODE" in live|watch) ;; *) echo "$USAGE"; exit 1 ;; esac
@@ -655,9 +655,21 @@ sleep_to_mark() {
   done
 }
 
+load_env() {
+  [ -f "$DATA/credentials.env" ] && . "$DATA/credentials.env"
+  [ -f "$PROJ_DIR/project.env" ] && . "$PROJ_DIR/project.env"
+  : "${JIRA_BASE:?set JIRA_BASE in credentials.env or project.env}"
+}
+
 case "${2:-}" in
   ack)
     rm -f "$PENDING_DIR/${3:?usage: ack <KEY>}"
+    exit 0
+    ;;
+  url)
+    key="${3:?usage: url <KEY>}"
+    load_env
+    echo "${JIRA_BASE%/}/browse/$key"
     exit 0
     ;;
   pending)
@@ -689,12 +701,10 @@ esac
 
 [ "$MODE" = live ] && [ ! -f "$CARDS_FILE" ] && { echo "WATCHER ERROR: missing $CARDS_FILE"; exit 1; }
 
-[ -f "$DATA/credentials.env" ] && . "$DATA/credentials.env"
-[ -f "$PROJ_DIR/project.env" ] && . "$PROJ_DIR/project.env"
+load_env
 
 : "${JIRA_EMAIL:?set JIRA_EMAIL in credentials.env}"
 : "${JIRA_API_TOKEN:?set JIRA_API_TOKEN in credentials.env}"
-: "${JIRA_BASE:?set JIRA_BASE in credentials.env or project.env}"
 
 INTERVAL="${INTERVAL:-300}"
 INCLUDE_MINE="${INCLUDE_MINE:-1}"

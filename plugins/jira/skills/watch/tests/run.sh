@@ -277,4 +277,10 @@ comments X-1 1 161
 run_watch
 check "after the update, the next new comment is reported alone" '[ "$(grep -c COMMENT "$OUT")" = 1 ] && has "NEW COMMENT X-1 id=161"'
 
+echo "# card URL"
+new_case url
+check "url prints only the card URL, with JIRA_BASE only in credentials.env" '[ "$(sub url X-1 2>&1)" = "https://jira.invalid/browse/X-1" ]'
+env_set JIRA_BASE=https://other.invalid/
+check "url takes JIRA_BASE from project.env first, without a double slash" '[ "$(sub url X-1 2>&1)" = "https://other.invalid/browse/X-1" ]'
+
 finish

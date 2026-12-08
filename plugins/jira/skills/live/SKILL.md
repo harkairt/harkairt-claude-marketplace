@@ -67,7 +67,7 @@ The script does not know the sessions. The host does. So the host acts on an eve
 
 For `NEW COMMENT`, `EDITED COMMENT` and `CARD CHANGED` of a done subtask in its grace period:
 
-- Add a short note to the forward that the card is done. Send the PushNotification and the user line only when a session exists.
+- Add a short note to the forward that the card is done. The tab line stays (see "Card tab"). Send the PushNotification and the user line only when a session exists.
 - Remind the user one time per host session and per key that the session can be archived. Do not archive it.
 
 ## Done cards of a line
