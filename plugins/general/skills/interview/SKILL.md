@@ -49,11 +49,11 @@ A question mark shows an optional field. Use text for all fields except the arra
 
 ## Audience
 
-The reader knows the product and the feature from the user's side, but not the code, the backend, the handover files, or this session.
+Write each question for a **cold reader**: a person who knows the product and the feature from the user's side, but not the code, the backend, the handover files, or this session, and who sees only this one question.
 
 ## Question rules
 
-- Make each question self-contained. The reader can skip the other questions.
+- Make each question self-contained. The cold reader can skip the other questions.
 - In `context`, give the current state and the facts the decision depends on.
 - Dereference each name at first use in each question (code identifier, file, handover doc, card, comment, earlier decision): put an italic bracket after it that says what it is and why it matters for this decision.
 - In the `detail` of each option, give its cost and its consequences: effort, risk, and what it blocks or makes possible later.
