@@ -73,7 +73,9 @@ case "$url" in
     esac ;;
   */comment*)
     key="${url#*/issue/}"; key="${key%%/*}"
-    body="$(cat "$FAKE_DIR/comments-$key.json" 2>/dev/null || echo '{"comments":[]}')" ;;
+    max="${url##*maxResults=}"; max="${max%%&*}"
+    desc=false; case "$url" in *orderBy=-created*) desc=true ;; esac
+    body="$(jq -c --argjson d "$desc" --argjson m "$max" '.comments |= ((if $d then reverse else . end) | .[:$m])' "$FAKE_DIR/comments-$key.json" 2>/dev/null || echo '{"comments":[]}')" ;;
   */changelog*) body='{"values":[],"isLast":true}' ;;
   */issue/*)
     key="${url#*/issue/}"; key="${key%%\?*}"
@@ -99,6 +101,10 @@ base_case() {
 
 comment() {
   echo "{\"comments\":[{\"id\":\"$2\",\"updated\":\"u1\",\"author\":{\"accountId\":\"other\",\"displayName\":\"Ann\"},\"body\":{\"type\":\"doc\",\"content\":[{\"text\":\"$3\"}]}}]}" > "$FAKE_DIR/comments-$1.json"
+}
+
+comments() {
+  seq "$2" "$3" | jq -sc '{comments: map({id: tostring, updated: "u1", author: {accountId: "other", displayName: "Ann"}, body: {type: "doc", content: [{text: "c\(.)"}]}})}' > "$FAKE_DIR/comments-$1.json"
 }
 
 issue() {

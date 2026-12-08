@@ -517,11 +517,12 @@ is_mine() {
 }
 
 process_comments() {
+  local older=0 events=""
   key="$1"
   seen="$STATE_DIR/$key.seen"
   first=0
   [ -f "$seen" ] || first=1
-  json="$(api "/rest/api/3/issue/$key/comment?orderBy=created&maxResults=100")" || return 0
+  json="$(api "/rest/api/3/issue/$key/comment?orderBy=-created&maxResults=100")" || return 0
   comments="$(echo "$json" | jq -c '.comments[] | {id, updated, author: .author.accountId, name: .author.displayName, text: ([.body | .. | .text? // empty] | join(" "))}')" || return 0
   : > "$seen.new"
   while read -r c; do
@@ -534,16 +535,19 @@ process_comments() {
     prevupdated=""
     case "$prevline" in *" "*) prevupdated="${prevline#* }" ;; esac
     if [ -z "$prevline" ]; then
+      # Newest first: an unknown comment after a known one is old; a deleted newer comment moved it back into the newest 100.
+      [ "$older" = 1 ] && continue
       kind="NEW COMMENT"
-    elif [ -n "$prevupdated" ] && [ "$prevupdated" != "$updated" ]; then
-      kind="EDITED COMMENT"
     else
-      continue
+      older=1
+      [ -n "$prevupdated" ] && [ "$prevupdated" != "$updated" ] || continue
+      kind="EDITED COMMENT"
     fi
     is_mine "$(echo "$c" | jq -r .author)" && continue
-    out+="$kind $key id=$id by $(echo "$c" | jq -r .name): $(echo "$c" | jq -r .text | cut -c1-300)"$'\n'
+    events="$kind $key id=$id by $(echo "$c" | jq -r .name): $(echo "$c" | jq -r .text | cut -c1-300)"$'\n'"$events"
   done <<< "$comments"
   mv "$seen.new" "$seen"
+  out+="$events"
 }
 
 describe_item() {
@@ -705,6 +709,14 @@ DONE_GRACE_DAYS="${DONE_GRACE_DAYS:-7}"
 if [ "$MODE" = live ]; then
   [ -f "$SNAP" ] || tokens > "$SNAP"
   [ -f "$QSNAP" ] || query_lines > "$QSNAP"
+fi
+
+# A .seen of 100 lines from before seen.newest holds the oldest 100 comments; up to 100 old comments would look new, so read the card again from zero.
+if [ ! -f "$STATE_DIR/seen.newest" ]; then
+  for f in "$STATE_DIR"/*.seen; do
+    [ -f "$f" ] && [ "$(grep -c . "$f")" -ge 100 ] && rm -f "$f"
+  done
+  touch "$STATE_DIR/seen.newest"
 fi
 
 MY_ID=""

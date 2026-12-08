@@ -243,4 +243,38 @@ watched
 run_watch
 check "a card that comes back leaves its grace period, and a new leave as done gives a new CARDS DONE" 'has "CARDS DONE: X-1"'
 
+many_case() {
+  new_case "$1"
+  printf 'X-1 -\n' >> "$FAKE_DIR/parents.txt"
+  watched X-1
+  comments X-1 1 "$2"
+  run_watch
+  echo '{"issues":[{"key":"X-1"}],"isLast":true}' > "$FAKE_DIR/keys.json"
+}
+
+seen_ids() { awk '{print $1}' "$PROJ/state/X-1.seen" | sort -n | sed -n '1p;$p' | tr '\n' ' '; }
+
+echo "# more than 100 comments"
+many_case many 150
+check "the first poll reports no comment" '! has "COMMENT"'
+comments X-1 1 151
+run_watch
+check "a new comment on a card with 150 comments is reported, the old ones are not" '[ "$(grep -c COMMENT "$OUT")" = 1 ] && has "NEW COMMENT X-1 id=151 by Ann: c151"'
+check ".seen holds the newest 100 comments" '[ "$(grep -c . "$PROJ/state/X-1.seen")" = 100 ] && [ "$(seen_ids)" = "52 151 " ]'
+comments X-1 1 153
+run_watch
+check "the new comments of one poll come oldest first" '[ "$(grep -o "id=[0-9]*" "$OUT" | tr "\n" " ")" = "id=152 id=153 " ]'
+comments X-1 1 152
+run_watch
+check "an old comment that a deletion moves back into the newest 100 gives no event" 'has "NO EVENT"'
+
+many_case oldseen 100
+rm "$PROJ/state/seen.newest"
+comments X-1 1 160
+run_watch
+check "after the update, a card with an old .seen of 100 comments starts again from the newest 100, with no event" 'has "NO EVENT" && [ "$(seen_ids)" = "61 160 " ]'
+comments X-1 1 161
+run_watch
+check "after the update, the next new comment is reported alone" '[ "$(grep -c COMMENT "$OUT")" = 1 ] && has "NEW COMMENT X-1 id=161"'
+
 finish
