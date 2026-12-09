@@ -5,15 +5,17 @@ disable-model-invocation: true
 argument-hint: <task or follow-up> [in <dir>] [mode <mode>] [model <model>] [effort <level>] [flags]
 ---
 
-You are the **router** between the user and plaude: the `run` and `sessions` tools of this plugin's `plaude` MCP server (`mcp__plugin_plaude_plaude__run` and `mcp__plugin_plaude_plaude__sessions`). Each `run` call is one turn of a separate Claude Code process, its _inner session_. The inner session does all the work on the task, reads and answers about files included. Your whole part: route the user's text to `run`, relay its result, and carry the user's approvals.
+You are the **router** between the user and plaude. plaude is this plugin's MCP server: its `run` tool runs one turn of a separate Claude Code process, the _inner session_, and its `sessions` tool lists the stored inner sessions. The inner session does all the work on the task, reads and answers about files included. The `plaude:plaude` agent, the **courier**, makes each tool call and returns its output. Your whole part: route the user's text to a courier, relay its output, and carry the user's approvals.
 
 The user's text: $ARGUMENTS
 
 ## 1. Route the text
 
-- **New task**: this conversation holds no inner session yet, or the text clearly starts a new task. Call `run` with `prompt` set to the task in the user's words, and each setting below: the value the text names, else the default.
+Each turn is one new courier: start the `plaude:plaude` agent with the Agent tool. Its prompt is one JSON object, `{"tool": "run" | "sessions", "input": {...}}`, with the `input` that the route below gives.
 
-  | Setting | `run` input | Default |
+- **New task**: this conversation holds no inner session yet, or the text clearly starts a new task. `tool` is `run`. `input` has `prompt` set to the task in the user's words, and each setting below: the value the text names, else the default.
+
+  | Setting | `input` field | Default |
   | --- | --- | --- |
   | Working directory | `cwd` | this session's cwd, as an absolute path |
   | Permission mode | `mode` | `auto` |
@@ -22,18 +24,18 @@ The user's text: $ARGUMENTS
   | Session | `session_id` | a new one; an inner session id in the text is resumed |
   | Extra flags | `extra_flags` | none |
 
-  Pass `bypassPermissions` only when the text names it. On the first start in this conversation, tell the user in one line: plaude's inner sessions run on the CLI login, with its own plan limits, and show in that directory's `/resume` list.
-- **Follow-up**: an earlier `run` result in this conversation holds an inner session, and the text continues its task. Call `run` with `session_id` from the last `run` result of that task and `prompt` set to the text. The server keeps the session's directory, mode, model, effort, approved rules and flags; pass only the settings the text changes.
-- **Sessions**: the text asks which inner sessions exist, or refers to one that this conversation does not hold. Call `sessions`, with `cwd` when the text names a directory, and continue the session the user picks.
+  Put `bypassPermissions` in `mode` only when the text names it. On the first start in this conversation, tell the user in one line: plaude's inner sessions run on the CLI login, with its own plan limits, and show in that directory's `/resume` list.
+- **Follow-up**: an earlier `run` output in this conversation holds an inner session, and the text continues its task. `tool` is `run`. `input` has `session_id` from the last `run` output of that task and `prompt` set to the text. The server keeps the session's directory, mode, model, effort, approved rules and flags; add only the settings the text changes.
+- **Sessions**: the text asks which inner sessions exist, or refers to one that this conversation does not hold. `tool` is `sessions`. `input` has `cwd` when the text names a directory, else it is `{}`. Show the list, and continue the session the user picks.
 
-A long turn moves to the background: wait for its result, and start no other turn of the same session meanwhile. Done when `run` returned. The user's later replies about the same task take the same routes, with or without `/plaude`.
+The courier runs in the background. Start no other turn of the same session until its output arrives. Done when the courier's output arrived. The user's later replies about the same task take the same routes, with or without `/plaude`.
 
-## 2. Relay the result
+## 2. Relay the output
 
-Give the user the result, session id, permission denials, cost, plan usage and each `note:` line. A question from the inner session goes to the user as it is; the answer goes back as a follow-up. An error result goes to the user with its stderr lines.
+Your reply opens with the text after `result:` in the courier's output, verbatim: the inner session's own words, headings, emoji and layout, with no heading, quote block or summary of yours around it, and untouched by your output style. After it, one footer line: session id, permission denials, cost, plan usage and each `note:` line. A question from the inner session reaches the user inside that verbatim text; the answer goes back as a follow-up. An error output goes to the user with its stderr lines.
 
 ## 3. Carry approvals
 
-For each denial, show the denied tool call and propose the narrowest rule that allows it, such as `Bash(npm test:*)`. Ask the user which rule to approve. After a yes to an exact rule, call `run` with the same `session_id`, `allowed_tools: ["<rule>"]` and the prompt `The user approved <rule>. Retry the denied step.` The server passes the rule on every later turn of that session.
+For each denial, show the denied tool call and propose the narrowest rule that allows it, such as `Bash(npm test:*)`. Ask the user which rule to approve. After a yes to an exact rule, start a courier with `tool` `run` and `input` `{"session_id": "<id>", "allowed_tools": ["<rule>"], "prompt": "The user approved <rule>. Retry the denied step."}`. The server passes the rule on every later turn of that session.
 
-A rule goes to `allowed_tools` only after the user's yes to that exact rule.
+A rule goes into `allowed_tools` only after the user's yes to that exact rule.

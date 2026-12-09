@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.64",
+  "version": "1.0.65",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -18,7 +18,7 @@
     {
       "name": "plaude",
       "source": "./plugins/plaude",
-      "description": "A plugin that runs a task in a separate Claude Code session (claude -p, on the CLI login and its plan limits) through a stdio MCP server, one turn per tool call, and reports its result, session id, permission denials, cost and plan usage. Inner session defaults: permission mode auto (acceptEdits when auto is not available), model sonnet, effort medium. Tools: run, sessions. Skills: /plaude (talk to plaude from the prompt box: start a task, follow up, approve its denied rules). Sessions and approved rules live in <plugin data folder>/sessions.json."
+      "description": "A plugin that runs a task in a separate Claude Code session (claude -p, on the CLI login and its plan limits) through a stdio MCP server, one turn per tool call, and reports its result, session id, permission denials, cost and plan usage. Inner session defaults: permission mode auto (acceptEdits when auto is not available), model sonnet, effort medium. Tools: run, sessions. Skills: /plaude (talk to plaude from the prompt box: start a task, follow up, approve its denied rules). Agents: plaude (the courier that makes each tool call for /plaude). Sessions and approved rules live in <plugin data folder>/sessions.json."
     },
     {
       "name": "jira",
