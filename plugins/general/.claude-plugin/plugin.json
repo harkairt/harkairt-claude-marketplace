@@ -1,5 +1,5 @@
 {
   "name": "general",
-  "version": "0.6.1",
-  "description": "Opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /worktree-janitor (list a repo's stale git worktrees with a verdict each, remove the ones you pick). Hooks: strip the Claude Code footer from gh comments."
+  "version": "0.7.0",
+  "description": "Opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /worktree-janitor (list a repo's stale git worktrees with a verdict each, remove the ones you pick), /speckit-auto (run Spec Kit from one feature description through specify, clarify, plan, tasks and analyze, each step in a fresh subagent, stopping only for questions; you run implement yourself). Hooks: strip the Claude Code footer from gh comments."
 }
