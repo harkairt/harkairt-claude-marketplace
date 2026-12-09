@@ -44,13 +44,20 @@ RUN_TOOL = {
         ONE_TURN + " Omit session_id to start a new session in cwd; pass the session_id of an earlier result to "
         "continue that session. A resumed session keeps its stored cwd, mode, model, effort, approved rules and "
         "extra flags; inputs given here override them and are stored. New-session defaults: mode auto, model "
-        "sonnet, effort medium. Use mode bypassPermissions only when the user asked for it, on each call. Returns "
-        "the result, session id, permission denials, cost and plan usage as text."
+        "sonnet, effort medium. Use mode bypassPermissions only when the user asked for it, on each call. Pass "
+        "host on each call: the session keeps a list of the host sessions that ran it, and sessions lists a host's "
+        "own by default. Returns the result, session id, permission denials, cost and plan usage as text."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
             "prompt": {"type": "string", "description": "The prompt of this turn, as the inner session reads it."},
+            "host": {
+                "type": "string",
+                "description": "The id of the Claude Code session that makes this call. Added to the inner "
+                "session's hosts when it is not there yet; a host that continues another host's session is added, "
+                "the others stay.",
+            },
             "cwd": {
                 "type": "string",
                 "description": "Absolute working directory. Required for a new session; a stored session uses its own.",
@@ -95,11 +102,21 @@ SESSIONS_TOOL = {
     "title": "List plaude sessions",
     "description": (
         "Lists the inner sessions that run started, newest first, with cwd, mode, model, effort, approved rules, "
-        "extra flags, turns and last use. " + ONE_TURN
+        "extra flags, turns and last use. With host: only the sessions that this host ran, unless all is true. "
+        "Without host, or with all: every stored session, older ones without hosts included. " + ONE_TURN
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
+            "host": {
+                "type": "string",
+                "description": "The id of the Claude Code session that makes this call. Lists only the sessions "
+                "whose hosts hold it.",
+            },
+            "all": {
+                "type": "boolean",
+                "description": "List every stored session, those of other hosts and older ones without hosts too.",
+            },
             "cwd": {"type": "string", "description": "Only sessions with this absolute working directory."},
             "limit": {"type": "integer", "minimum": 1, "description": "Most sessions to list. Default 20."},
         },
@@ -184,20 +201,22 @@ class Store:
             with open(self.path, encoding="utf-8") as handle:
                 data = json.load(handle)
         except FileNotFoundError:
-            return {}
+            return {}, {}
         except ValueError:
             backup = "%s.corrupt-%d" % (self.path, int(time.time()))
             os.replace(self.path, backup)
             log("sessions.json was not valid JSON; moved it to %s" % backup)
-            return {}
-        sessions = data.get("sessions") if isinstance(data, dict) else None
-        return sessions if isinstance(sessions, dict) else {}
+            return {}, {}
+        data = data if isinstance(data, dict) else {}
+        sessions, running = data.get("sessions"), data.get("running")
+        return (sessions if isinstance(sessions, dict) else {}), (running if isinstance(running, dict) else {})
 
-    def _write(self, sessions):
+    def _write(self, sessions, running):
         fd, temp = tempfile.mkstemp(dir=self.directory, prefix=".sessions-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({"version": 1, "sessions": sessions}, handle, indent=2, ensure_ascii=False)
+                json.dump({"version": 1, "sessions": sessions, "running": running}, handle, indent=2,
+                          ensure_ascii=False)
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -209,14 +228,14 @@ class Store:
 
     def all(self):
         with self.locked():
-            return self._read()
+            return self._read()[0]
 
     def get(self, session_id):
         return self.all().get(session_id)
 
-    def record(self, session_id, settings, forked_from=None):
+    def record(self, session_id, settings, forked_from=None, host=None):
         with self.locked():
-            sessions = self._read()
+            sessions, running = self._read()
             old = sessions.get(session_id) or {}
             parent = (sessions.get(forked_from) or {}) if forked_from else {}
             stamp = now_iso()
@@ -226,8 +245,45 @@ class Store:
             entry["last_use"] = stamp
             if forked_from or old.get("forked_from"):
                 entry["forked_from"] = forked_from or old.get("forked_from")
+            hosts = [item for item in old.get("hosts") or [] if isinstance(item, str)]
+            if host and host not in hosts:
+                hosts.append(host)
+            if hosts:
+                entry["hosts"] = hosts
             sessions[session_id] = entry
-            self._write(sessions)
+            self._write(sessions, running)
+
+    def claim(self, session_id):
+        marker = {"pid": os.getpid(), "started": now_iso()}
+        with self.locked():
+            sessions, running = self._read()
+            held = running.get(session_id)
+            if isinstance(held, dict) and pid_alive(held.get("pid")):
+                return None
+            running = {sid: item for sid, item in running.items()
+                       if isinstance(item, dict) and pid_alive(item.get("pid"))}
+            running[session_id] = marker
+            self._write(sessions, running)
+        return marker
+
+    def release(self, session_id, marker):
+        with self.locked():
+            sessions, running = self._read()
+            if running.get(session_id) == marker:
+                del running[session_id]
+                self._write(sessions, running)
+
+
+def pid_alive(pid):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def data_dir():
@@ -588,6 +644,7 @@ def run_tool(args, call, progress, store):
     fork = args.get("fork") is True
     if fork and not resume:
         raise ToolError("fork needs the session_id of the session to branch.")
+    host = host_arg(args)
     notes = []
     settings = resolve_settings(args, (store.get(resume) or {}) if resume else {}, notes)
     claude = find_claude()
@@ -604,10 +661,17 @@ def run_tool(args, call, progress, store):
             notes.append("auto mode was not available (%s); ran the turn again with acceptEdits in a new session "
                          "and dropped %s." % (reason, dropped))
     if outcome.session_id and (outcome.result is not None or outcome.init_mode is not None):
-        store.record(outcome.session_id, settings, resume if fork else None)
+        store.record(outcome.session_id, settings, resume if fork else None, host)
     if call.cancelled.is_set():
         return None
     return report(outcome, settings, notes)
+
+
+def host_arg(args):
+    host = args.get("host")
+    if host is not None and (not isinstance(host, str) or not host.strip()):
+        raise ToolError("host must be a non-empty string: the id of the calling Claude Code session.")
+    return host or None
 
 
 def sessions_tool(args, store):
@@ -615,7 +679,13 @@ def sessions_tool(args, store):
     limit = args.get("limit") or 20
     if not isinstance(limit, int) or limit < 1:
         raise ToolError("limit must be a positive integer.")
+    show_all = args.get("all", False)
+    if not isinstance(show_all, bool):
+        raise ToolError("all must be true or false.")
+    host = None if show_all else host_arg(args)
     items = list(store.all().items())
+    if host:
+        items = [(sid, entry) for sid, entry in items if host in (entry.get("hosts") or [])]
     if cwd:
         items = [(sid, entry) for sid, entry in items if entry.get("cwd") == os.path.normpath(cwd)]
 
@@ -626,10 +696,11 @@ def sessions_tool(args, store):
             return 0.0
 
     items.sort(key=stamp, reverse=True)
+    scope = ("" if not host else " of this host") + (" in %s" % cwd if cwd else "")
     if not items:
-        return text_result("No stored plaude sessions%s." % (" in %s" % cwd if cwd else ""))
-    lines = ["%d of %d stored sessions%s, newest first:" % (
-        min(limit, len(items)), len(items), " in %s" % cwd if cwd else "")]
+        hint = "; pass all: true for the sessions of other hosts" if host else ""
+        return text_result("No stored plaude sessions%s%s." % (scope, hint))
+    lines = ["%d of %d stored sessions%s, newest first:" % (min(limit, len(items)), len(items), scope)]
     for sid, entry in items[:limit]:
         lines.append("%s · last use: %s · turns: %s" % (sid, entry.get("last_use"), entry.get("turns")))
         lines.append("  cwd: %s · mode: %s · model: %s · effort: %s" % (
@@ -647,7 +718,6 @@ class Server:
         self.store = Store(data_dir())
         self.version = plugin_version()
         self.calls = {}
-        self.busy = set()
         self.calls_lock = threading.Lock()
         try:
             self.heartbeat = float(os.environ.get("PLAUDE_HEARTBEAT_SECONDS") or 30)
@@ -726,7 +796,11 @@ class Server:
             done.set()
             with self.calls_lock:
                 self.calls.pop(key, None)
-                self.busy.discard(claimed)
+            if claimed is not None:
+                try:
+                    self.store.release(*claimed)
+                except Exception:
+                    log("could not clear the running marker of %s:\n%s" % (claimed[0], traceback.format_exc()))
         if result is not None and not call.cancelled.is_set():
             self.wire.result(request_id, result)
 
@@ -734,11 +808,10 @@ class Server:
         session_id = args.get("session_id")
         if not isinstance(session_id, str) or not session_id or args.get("fork") is True:
             return None
-        with self.calls_lock:
-            if session_id in self.busy:
-                raise ToolError("A turn of session %s is still running; wait for its result." % session_id)
-            self.busy.add(session_id)
-        return session_id
+        marker = self.store.claim(session_id)
+        if marker is None:
+            raise ToolError("A turn of session %s is still running; wait for its result." % session_id)
+        return session_id, marker
 
     def shutdown(self):
         acquired = self.calls_lock.acquire(timeout=1)

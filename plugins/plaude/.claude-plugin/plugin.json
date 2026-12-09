@@ -1,7 +1,7 @@
 {
   "name": "plaude",
-  "version": "0.2.0",
-  "description": "Runs a task in a separate Claude Code session (claude -p, on the CLI login and its plan limits) through a stdio MCP server, one turn per tool call, and reports its result, session id, permission denials, cost and plan usage. Inner session defaults: permission mode auto (acceptEdits when auto is not available), model sonnet, effort medium. Tools: run (one turn of a new or resumed session), sessions (stored sessions with their settings, approved rules, turns and last use). Skills: /plaude (talk to plaude from the prompt box: start a task, follow up, approve its denied rules; each turn goes through a courier agent). Agents: plaude (the courier: one run or sessions call per JSON brief, on haiku, returns the tool output verbatim). Sessions and approved rules live in <plugin data folder>/sessions.json.",
+  "version": "0.3.0",
+  "description": "Runs a task in a separate Claude Code session (claude -p, on the CLI login and its plan limits) through a stdio MCP server, one turn per tool call, and reports its result, session id, permission denials, cost and plan usage. Inner session defaults: permission mode auto (acceptEdits when auto is not available), model sonnet, effort medium. Tools: run (one turn of a new or resumed session, linked to the calling host session), sessions (the host's stored sessions, or all of them, with their settings, approved rules, turns and last use). Skills: /plaude (talk to plaude from the prompt box: start a task, follow up, approve its denied rules; each turn goes through a courier agent). Agents: plaude (the courier: one run or sessions call per JSON brief, on haiku, returns the tool output verbatim). Sessions and approved rules live in <plugin data folder>/sessions.json.",
   "mcpServers": {
     "plaude": {
       "command": "python3",

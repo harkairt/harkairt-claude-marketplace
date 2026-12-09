@@ -13,6 +13,8 @@ SERVER = os.path.join(HERE, "..", "server.py")
 STUB = os.path.join(HERE, "stub_claude.py")
 RULE = "Bash(npm test:*)"
 PROMPT = "Say $HOME and `whoami` and 'quotes'"
+HOST_A = "aaaaaaaa-0000-4000-8000-00000000000a"
+HOST_B = "bbbbbbbb-0000-4000-8000-00000000000b"
 
 passed = failed = 0
 
@@ -76,9 +78,39 @@ class Client:
         text = "".join(item.get("text", "") for item in result.get("content") or [])
         return result, text, notes
 
+    def sessions(self, arguments):
+        response, _ = self.request("tools/call", {"name": "sessions", "arguments": arguments})
+        result = (response or {}).get("result") or {}
+        return "".join(item.get("text", "") for item in result.get("content") or [])
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=10)
+
 
 def inner(text):
     return json.loads(text.split("\nresult:\n", 1)[1])
+
+
+def session_of(text):
+    first = text.splitlines()[0] if text else ""
+    return first.split(" ")[1] if first.startswith("session_id: ") else None
+
+
+def listed(text):
+    return {line.split(" ")[0] for line in text.splitlines() if " · last use: " in line and not line.startswith(" ")}
+
+
+def store_file(data):
+    with open(os.path.join(data, "sessions.json")) as handle:
+        return json.load(handle)
+
+
+def set_running(data, running):
+    stored = store_file(data)
+    stored["running"] = running
+    with open(os.path.join(data, "sessions.json"), "w") as handle:
+        json.dump(stored, handle)
 
 
 def main():
@@ -105,6 +137,9 @@ def main():
     check("run description: one turn on the CLI login, rule only after a yes",
           "one turn of a separate Claude Code process" in tools["run"]["description"]
           and "only after the user said yes to that exact rule" in tools["run"]["description"])
+    check("run takes host; sessions takes host and all",
+          "host" in tools["run"]["inputSchema"]["properties"]
+          and {"host", "all"} <= set(tools["sessions"]["inputSchema"]["properties"]))
 
     print("# new session")
     result, text, notes = client.run({"prompt": PROMPT, "cwd": cwd}, token="p1")
@@ -148,6 +183,26 @@ def main():
           and "forked_from: %s" % session in text, text)
     check("sessions.json lands in CLAUDE_PLUGIN_DATA", os.path.isfile(os.path.join(data, "sessions.json")))
 
+    print("# hosts")
+    _, text, _ = client.run({"prompt": "one", "cwd": cwd, "host": HOST_A})
+    one = session_of(text)
+    _, text, _ = client.run({"prompt": "two", "cwd": cwd, "host": HOST_B})
+    two = session_of(text)
+    own_a, own_b = listed(client.sessions({"host": HOST_A})), listed(client.sessions({"host": HOST_B}))
+    check("each host lists only its own sessions", own_a == {one} and own_b == {two}, (own_a, own_b))
+    everything = listed(client.sessions({"host": HOST_A, "all": True}))
+    check("all: true and a call without host list every session, older ones without hosts too",
+          {one, two, session} <= everything and listed(client.sessions({})) == everything, everything)
+    text = client.sessions({"host": "cccccccc-0000-4000-8000-00000000000c"})
+    check("a new host lists nothing and points to all: true",
+          "No stored plaude sessions of this host" in text and "all: true" in text, text)
+    _, text, _ = client.run({"prompt": "join", "session_id": one, "host": HOST_B})
+    hosts = store_file(data)["sessions"][one].get("hosts")
+    own_a, own_b = listed(client.sessions({"host": HOST_A})), listed(client.sessions({"host": HOST_B}))
+    check("a second host that resumes a session is added, the first stays",
+          session_of(text) == one and hosts == [HOST_A, HOST_B] and own_a == {one} and own_b == {one, two},
+          (hosts, own_a, own_b))
+
     print("# fallback, errors, cancel")
     result, text, _ = client.run({"prompt": "NOAUTO please", "cwd": cwd})
     check("auto unavailable: runs again with acceptEdits and notes it",
@@ -161,6 +216,7 @@ def main():
     result, text, _ = client.run({"prompt": "hi", "cwd": cwd, "extra_flags": ["--dangerously-skip-permissions"]})
     check("--dangerously-skip-permissions in extra_flags is refused", result.get("isError") is True, text)
 
+    other = Client(env, os.path.join(work, "server-other.log"))
     pid_file = env["STUB_PID_FILE"]
     os.unlink(pid_file)
     request_id = client.start("tools/call", {"name": "run", "arguments": {"prompt": "SLEEP", "session_id": session},
@@ -173,6 +229,11 @@ def main():
     result, text, _ = client.run({"prompt": "meanwhile", "session_id": session})
     check("a second turn of a running session is refused",
           result.get("isError") is True and "still running" in text, text)
+    marker = store_file(data).get("running", {}).get(session) or {}
+    result, text, _ = other.run({"prompt": "meanwhile", "session_id": session})
+    check("another server process refuses it too, from the marker in the store",
+          result.get("isError") is True and "A turn of session %s is still running" % session in text
+          and marker.get("pid") == client.proc.pid, (text, marker))
     client.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": request_id}})
     response, _ = client.wait(request_id, timeout=3)
     try:
@@ -182,9 +243,18 @@ def main():
         alive = False
     check("cancel kills the inner process and sends no response", response is None and not alive,
           "response=%s alive=%s" % (response, alive))
+    check("cancel clears the running marker", store_file(data).get("running") == {}, store_file(data))
 
-    client.proc.stdin.close()
-    client.proc.wait(timeout=10)
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    set_running(data, {session: {"pid": gone.pid, "started": "2026-01-01T00:00:00+00:00"}})
+    result, text, _ = other.run({"prompt": "after a crash", "session_id": session})
+    check("a marker whose server pid is gone is stale: the turn runs and the marker is cleared",
+          not result.get("isError") and session_of(text) == session and store_file(data).get("running") == {},
+          (text, store_file(data).get("running")))
+
+    other.close()
+    client.close()
     print("\npassed: %d, failed: %d" % (passed, failed))
     if failed:
         print("server log: %s" % os.path.join(work, "server.log"))
