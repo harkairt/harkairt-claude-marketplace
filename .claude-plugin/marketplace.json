@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.55",
+  "version": "1.0.56",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -13,7 +13,7 @@
     {
       "name": "general",
       "source": "./plugins/general",
-      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /interview, /debrief. Hooks: strip the Claude Code footer from gh comments."
+      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /interview, /debrief. Agents: plaude (does a task only through a separate Claude Code session, claude -p, and reports its result, session id, permission denials, cost and plan usage). Hooks: strip the Claude Code footer from gh comments; let plaude's Bash run only claude -p and its helpers."
     },
     {
       "name": "jira",

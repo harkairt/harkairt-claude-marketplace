@@ -1,3 +1,4 @@
 plugins/caffeinate-claude/hooks/brightness
 plugins/*/.claude-plugin/types/
 plugins/*/tsconfig.json
+__pycache__/
