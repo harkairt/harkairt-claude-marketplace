@@ -1,5 +1,5 @@
 {
   "name": "general",
-  "version": "0.2.4",
-  "description": "Opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /open-prs, /interview, /debrief. Agents: plaude (does a task only through a separate Claude Code session, claude -p, and reports its result, session id, permission denials, cost and plan usage). Hooks: strip the Claude Code footer from gh comments; let plaude's Bash run only claude -p and its helpers."
+  "version": "0.3.0",
+  "description": "Opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /plaude (talk to the plaude agent from the prompt box: start a task, follow up, approve its denied rules). Agents: plaude (does a task only through a separate Claude Code session, claude -p, inner model sonnet by default, and reports its result, session id, permission denials, cost and plan usage). Hooks: strip the Claude Code footer from gh comments; let plaude's Bash run only claude -p and its helpers."
 }

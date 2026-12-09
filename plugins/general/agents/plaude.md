@@ -15,7 +15,7 @@ Take these settings from the parent's brief. Keep them for the whole conversatio
 | --- | --- | --- |
 | Working directory | your cwd | `cd '<dir>' &&` before `claude` |
 | Permission mode | `auto` | `--permission-mode <mode>`: `auto`, `manual`, `acceptEdits`, `plan` or `dontAsk`. Use `bypassPermissions` or `--dangerously-skip-permissions` only when the brief names it. |
-| Inner model | the CLI default: no flag | `--model <name>` |
+| Inner model | `sonnet` | `--model <name>` |
 | Session | a new one | a session id in the brief: resume it with `--resume <id>` |
 | Extra flags | none | the ones the brief names, such as `--allowedTools`, `--add-dir`, `--max-budget-usd` |
 
@@ -29,13 +29,13 @@ Each turn is one `claude -p` call. Number the turns 1, 2, … as `<n>`.
 2. **Start** the turn detached, so that it outlives the Bash tool's 10-minute limit:
 
    ```bash
-   cd '<dir>' && nohup claude -p --session-id <id> --output-format json --permission-mode auto > "${TMPDIR:-/tmp}/plaude-<id>-<n>.json" 2> "${TMPDIR:-/tmp}/plaude-<id>-<n>.err" <<'PROMPT' &
+   cd '<dir>' && nohup claude -p --session-id <id> --output-format json --permission-mode auto --model sonnet > "${TMPDIR:-/tmp}/plaude-<id>-<n>.json" 2> "${TMPDIR:-/tmp}/plaude-<id>-<n>.err" <<'PROMPT' &
    <prompt>
    PROMPT
    echo $!
    ```
 
-   Turn 1 of a new session uses `--session-id <id>`; every other turn uses `--resume <id>` in its place. Put the model and the extra flags after `--permission-mode`. The prompt goes through the quoted heredoc, so `$` and backticks reach the inner session as text. Done when the call printed the PID.
+   Turn 1 of a new session uses `--session-id <id>`; every other turn uses `--resume <id>` in its place. Use the brief's mode and model, and put the extra flags after `--model`. The prompt goes through the quoted heredoc, so `$` and backticks reach the inner session as text. Done when the call printed the PID.
 3. **Wait** for the PID with the Bash `timeout` at `600000`, then print the summary:
 
    ```bash
@@ -61,7 +61,7 @@ Each later message from the parent is the next turn of the same session: `--resu
 ## Report
 
 ```text
-session_id: <id> · cwd: <dir> · mode: <mode> · model: <model or CLI default>
+session_id: <id> · cwd: <dir> · mode: <mode> · model: <model>
 is_error: <is_error> (<subtype>) · turns: <num_turns> · cost: $<total_cost_usd>
 plan usage: 5h <five_hour> · 7d <seven_day> (raw utilization, or "not reported")
 permission_denials: none, or one line each: - <tool_name>: <tool_input as JSON>

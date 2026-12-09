@@ -19,7 +19,7 @@ expect() {
   fi
 }
 
-START="cd /tmp/x && nohup claude -p --session-id 0e1f --output-format json --permission-mode auto > /tmp/p.json 2> /tmp/p.err <<'PROMPT' &
+START="cd /tmp/x && nohup claude -p --session-id 0e1f --output-format json --permission-mode auto --model sonnet > /tmp/p.json 2> /tmp/p.err <<'PROMPT' &
 Create \`hello.txt\` with the text \$HOME.
 PROMPT
 echo \$!"
