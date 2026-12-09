@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.54",
+  "version": "1.0.55",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -13,7 +13,7 @@
     {
       "name": "general",
       "source": "./plugins/general",
-      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /interview, /debrief."
+      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /interview, /debrief. Hooks: strip the Claude Code footer from gh comments."
     },
     {
       "name": "jira",
