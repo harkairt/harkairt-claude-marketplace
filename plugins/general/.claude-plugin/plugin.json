@@ -1,5 +1,5 @@
 {
   "name": "general",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /worktree-janitor (list a repo's stale git worktrees with a verdict each, remove the ones you pick). Hooks: strip the Claude Code footer from gh comments."
 }

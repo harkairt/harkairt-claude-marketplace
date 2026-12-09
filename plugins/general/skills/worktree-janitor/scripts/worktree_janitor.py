@@ -1,26 +1,45 @@
 """List the linked worktrees of git repos with a cleanup verdict each. Read-only: it changes nothing.
 
-Usage: worktree_janitor.py [REPO ...]
+Usage: worktree_janitor.py [--idle-hours N] [REPO ...]
 REPO: a path inside a git repo, a linked worktree too. Default: the current directory.
+--idle-hours N: activity in the last N hours keeps a worktree. Default 24.
 
 Prints a JSON list, one object per repo:
-  {"repo": main worktree path, "default_branch": name, "worktrees": [{"path", "branch", "verdict", "reason"}]}
+  {"repo": main worktree path, "default_branch": name,
+   "worktrees": [{"path", "branch", "verdict", "reason", "last_activity"}]}
 or {"repo": REPO, "error": message}.
 verdict is removable, prunable or keep; worktrees come in that order. The main worktree is never listed.
+last_activity is "now", "<n> h ago", "<n> d ago" or null.
 """
 
+import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
-import sys
+import time
 
 ORDER = {"removable": 0, "prunable": 1, "keep": 2}
-GH_TIMEOUT = 30
+GH_TIMEOUT = 10
+LSOF_TIMEOUT = 30
+TAIL_BYTES = 65536
+SHOWN_NAMES = 3
+REBUILDABLE = {
+    "node_modules", ".venv", "venv", "build", "dist", ".next", "__pycache__", ".DS_Store",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".dart_tool", ".gradle", ".turbo", ".expo",
+    "Pods", "DerivedData", "coverage",
+}
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"}
+CWD_FIELD = re.compile(rb'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
+
+
+class CheckError(Exception):
+    pass
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, errors="replace")
 
 
 def ref_exists(repo, ref):
@@ -29,6 +48,10 @@ def ref_exists(repo, ref):
 
 def is_ancestor(repo, commit, ref):
     return git(repo, "merge-base", "--is-ancestor", commit, ref).returncode == 0
+
+
+def inside(root, path):
+    return path == root or path.startswith(root + os.sep)
 
 
 def list_worktrees(repo):
@@ -67,6 +90,207 @@ def default_refs(repo):
     return name, refs
 
 
+def project_folder_name(path):
+    """Claude Code's folder name under <config dir>/projects for a session that starts in path.
+
+    Each character that is not an ASCII letter or digit becomes '-', once per UTF-16 code unit,
+    so an emoji becomes '--'.
+    """
+    return "".join(c if c.isascii() and c.isalnum() else "-" * (2 if ord(c) > 0xFFFF else 1) for c in path)
+
+
+def claude_config_dirs():
+    """~/.claude and $CLAUDE_CONFIG_DIR. The desktop app's Claude Code sessions also write to ~/.claude."""
+    dirs = []
+    for d in (os.path.expanduser("~/.claude"), os.environ.get("CLAUDE_CONFIG_DIR")):
+        if d:
+            d = os.path.realpath(os.path.expanduser(d))
+            if d not in dirs and os.path.isdir(os.path.join(d, "projects")):
+                dirs.append(d)
+    return dirs
+
+
+def raise_error(e):
+    raise e
+
+
+def transcripts(folder):
+    """Yield (path, mtime) of each transcript under folder. Raises OSError when a folder cannot be read."""
+    for dirpath, _, files in os.walk(folder, onerror=raise_error):
+        for f in files:
+            if f.endswith(".jsonl"):
+                p = os.path.join(dirpath, f)
+                try:
+                    yield p, os.stat(p).st_mtime
+                except FileNotFoundError:
+                    continue
+
+
+def last_cwd(path, size):
+    with open(path, "rb") as fh:
+        fh.seek(max(0, size - TAIL_BYTES))
+        found = CWD_FIELD.findall(fh.read())
+    for raw in reversed(found):
+        try:
+            return json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+    return None
+
+
+class Probe:
+    """Who uses a worktree, gathered once per run: running processes and recent Claude transcripts."""
+
+    def __init__(self, idle_hours):
+        self.now = time.time()
+        self.idle = idle_hours * 3600
+        self.cwd = os.path.realpath(os.getcwd())
+        self.config_dirs = claude_config_dirs()
+        try:
+            self.procs, self.procs_error = self.processes(), None
+        except CheckError as e:
+            self.procs, self.procs_error = [], str(e)
+        try:
+            self.session_cwds, self.sessions_error = self.recent_session_cwds(), None
+        except OSError as e:
+            self.session_cwds, self.sessions_error = [], str(e)
+
+    def recent(self, t):
+        return self.now - t < self.idle
+
+    def hours(self, t):
+        return max(0, int((self.now - t) // 3600))
+
+    def ago(self, t):
+        if t is None:
+            return None
+        age = self.now - t
+        if age < 60:
+            return "now"
+        if age < 48 * 3600:
+            return f"{self.hours(t)} h ago"
+        return f"{int(age // 86400)} d ago"
+
+    @staticmethod
+    def processes():
+        """Return (pid, command, cwd) for each process that lsof can see."""
+        if shutil.which("lsof") is None:
+            raise CheckError("lsof not found")
+        try:
+            r = subprocess.run(["lsof", "-w", "-a", "-d", "cwd", "-Fpcn"],
+                               capture_output=True, text=True, errors="replace", timeout=LSOF_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise CheckError(f"lsof failed: {e}")
+        if not r.stdout:
+            raise CheckError(r.stderr.strip() or f"lsof exited with {r.returncode}")
+        procs, pid, cmd = [], None, "?"
+        for line in r.stdout.splitlines():
+            tag, value = line[:1], line[1:]
+            if tag == "p":
+                pid, cmd = int(value), "?"
+            elif tag == "c":
+                cmd = value
+            elif tag == "n" and pid is not None:
+                procs.append((pid, cmd, value))
+        return procs
+
+    def recent_session_cwds(self):
+        """Return (cwd, mtime) of each transcript that changed in the idle window: the session's last cwd."""
+        out = []
+        for d in self.config_dirs:
+            for p, mtime in transcripts(os.path.join(d, "projects")):
+                if not self.recent(mtime):
+                    continue
+                try:
+                    cwd = last_cwd(p, os.stat(p).st_size)
+                except FileNotFoundError:
+                    continue
+                if cwd:
+                    out.append((os.path.realpath(cwd), mtime))
+        return out
+
+    def session_time(self, path, real):
+        """Newest transcript time of a session that started in the worktree, or that is in it now."""
+        if self.sessions_error:
+            raise CheckError(self.sessions_error)
+        times = [t for cwd, t in self.session_cwds if inside(real, cwd)]
+        for d in self.config_dirs:
+            for p in {path, real}:
+                folder = os.path.join(d, "projects", project_folder_name(p))
+                if os.path.isdir(folder):
+                    try:
+                        times.extend(t for _, t in transcripts(folder))
+                    except OSError as e:
+                        raise CheckError(str(e))
+        return max(times, default=None)
+
+
+def git_activity(path):
+    """Newest change of the worktree's HEAD reflog or index, or its creation (the commondir file)."""
+    r = git(path, "rev-parse", "--absolute-git-dir")
+    if r.returncode != 0:
+        raise CheckError(r.stderr.strip() or "no git dir")
+    admin = r.stdout.strip()
+    times = []
+    for name in ("logs/HEAD", "index", "commondir"):
+        try:
+            times.append(os.stat(os.path.join(admin, name)).st_mtime)
+        except FileNotFoundError:
+            continue
+    if not times:
+        raise CheckError(f"no HEAD reflog, index or commondir in {admin}")
+    return max(times)
+
+
+def usage(path, probe):
+    """Reasons to keep a worktree that someone uses now or used lately, and its last activity time."""
+    real = os.path.realpath(path)
+    reasons, times = [], []
+
+    if probe.procs_error:
+        reasons.append(f"could not check running processes: {probe.procs_error}")
+    else:
+        users = sorted(((cmd in SHELLS, pid, cmd) for pid, cmd, cwd in probe.procs if inside(real, cwd)))
+        if users:
+            _, pid, cmd = users[0]
+            more = f" and {len(users) - 1} more" if len(users) > 1 else ""
+            reasons.append(f"in use by {cmd} (pid {pid}){more}")
+            times.append(probe.now)
+
+    try:
+        t = probe.session_time(path, real)
+    except CheckError as e:
+        reasons.append(f"could not check Claude sessions: {e}")
+    else:
+        if t is not None:
+            times.append(t)
+            if probe.recent(t):
+                reasons.append(f"a Claude session used it {probe.hours(t)} h ago")
+
+    try:
+        t = git_activity(path)
+    except CheckError as e:
+        reasons.append(f"could not check git activity: {e}")
+    else:
+        times.append(t)
+        if probe.recent(t):
+            reasons.append(f"active {probe.hours(t)} h ago")
+
+    return reasons, max(times, default=None)
+
+
+def rebuildable(name):
+    parts = name.rstrip("/").split("/")
+    return any(p in REBUILDABLE for p in parts) or parts[-1].endswith(".pyc")
+
+
+def unrestorable_ignored(path):
+    r = git(path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory")
+    if r.returncode != 0:
+        raise CheckError(r.stderr.strip() or "git ls-files failed")
+    return [n for n in r.stdout.split("\0") if n and not rebuildable(n)]
+
+
 class MergedPrs:
     """Finds a merged GitHub PR for a branch through gh. The first gh failure turns the check off for the repo."""
 
@@ -97,37 +321,42 @@ class MergedPrs:
         return None
 
 
-def inside(path, cwd):
-    path, cwd = os.path.realpath(path), os.path.realpath(cwd)
-    return cwd == path or cwd.startswith(path + os.sep)
-
-
-def judge(repo, wt, refs, prs, cwd):
-    """Return (verdict, reason) for one linked worktree."""
+def judge(repo, wt, refs, prs, probe):
+    """Return (verdict, reason, last activity time) for one linked worktree."""
     path = wt["path"]
+    exists = "prunable" not in wt and os.path.isdir(path)
     if "locked" in wt:
-        return "keep", f"locked: {wt['locked']}" if wt["locked"] else "locked"
-    if "prunable" in wt or not os.path.isdir(path):
-        return "prunable", "directory is missing"
-    if inside(path, cwd):
-        return "keep", "this session runs in it"
+        last = usage(path, probe)[1] if exists else None
+        return "keep", f"locked: {wt['locked']}" if wt["locked"] else "locked", last
+    if not exists:
+        return "prunable", "directory is missing", None
+    if inside(os.path.realpath(path), probe.cwd):
+        return "keep", "this session runs in it", probe.now
 
-    status = git(path, "status", "--porcelain")
+    reasons, last = usage(path, probe)
+    # Without optional locks, git status leaves the index file alone, so this run cannot mark the worktree active.
+    status = git(path, "--no-optional-locks", "status", "--porcelain")
     if status.returncode != 0:
-        return "keep", f"git status failed: {status.stderr.strip()}"
-    changed = len(status.stdout.splitlines())
+        reasons.append(f"could not check changes: {status.stderr.strip()}")
+    elif changed := len(status.stdout.splitlines()):
+        reasons.append(f"{changed} uncommitted or untracked file{'s' if changed != 1 else ''}")
+    try:
+        ignored = unrestorable_ignored(path)
+    except CheckError as e:
+        reasons.append(f"could not check ignored files: {e}")
+    else:
+        if ignored:
+            more = f" and {len(ignored) - SHOWN_NAMES} more" if len(ignored) > SHOWN_NAMES else ""
+            reasons.append(f"ignored files git cannot restore: {', '.join(ignored[:SHOWN_NAMES])}{more}")
+
     head = wt.get("HEAD", "")
     branch = wt.get("branch", "").removeprefix("refs/heads/") or None
     base = next((short for short, ref in refs if is_ancestor(repo, head, ref)), None)
-
-    if base is None and not changed and branch is not None and refs:
+    if not reasons and base is None and branch is not None and refs:
         pr = prs.find(branch, head)
         if pr is not None:
-            return "removable", f"PR #{pr.get('number')} merged"
+            return "removable", f"PR #{pr.get('number')} merged", last
 
-    reasons = []
-    if changed:
-        reasons.append(f"{changed} uncommitted or untracked file{'s' if changed != 1 else ''}")
     if not refs:
         reasons.append("no default branch to compare with")
     elif base is None:
@@ -136,40 +365,43 @@ def judge(repo, wt, refs, prs, cwd):
         lead = "detached HEAD with " if branch is None else ""
         reasons.append(f"{lead}{ahead} commit{'s' if ahead != '1' else ''} not in {short}")
     if reasons:
-        return "keep", "; ".join(reasons)
+        return "keep", "; ".join(reasons), last
     if branch is None:
-        return "removable", f"detached HEAD in {base}"
-    return "removable", f"no commits beyond {base}"
+        return "removable", f"detached HEAD in {base}", last
+    return "removable", f"no commits beyond {base}", last
 
 
-def scan(arg, cwd):
+def scan(arg, probe):
     entries = list_worktrees(arg)
     repo = entries[0]["path"]
     name, refs = default_refs(repo)
     prs = MergedPrs(repo)
     rows = []
     for wt in entries[1:]:
-        verdict, reason = judge(repo, wt, refs, prs, cwd)
+        verdict, reason, last = judge(repo, wt, refs, prs, probe)
         rows.append({
             "path": wt["path"],
             "branch": wt.get("branch", "").removeprefix("refs/heads/") or None,
             "verdict": verdict,
             "reason": reason,
+            "last_activity": probe.ago(last),
         })
     rows.sort(key=lambda r: ORDER[r["verdict"]])
     return {"repo": repo, "default_branch": name, "worktrees": rows}
 
 
 def main():
-    args = sys.argv[1:] or ["."]
-    if any(a in ("-h", "--help") for a in args):
-        print(__doc__.strip())
-        return
-    cwd = os.getcwd()
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("repos", nargs="*", metavar="REPO", help="a path inside a git repo; default: the current directory")
+    ap.add_argument("--idle-hours", type=float, default=24.0,
+                    help="activity in the last N hours keeps a worktree (default 24)")
+    args = ap.parse_args()
+
+    probe = Probe(args.idle_hours)
     out, seen = [], set()
-    for arg in args:
+    for arg in args.repos or ["."]:
         try:
-            result = scan(os.path.abspath(os.path.expanduser(arg)), cwd)
+            result = scan(os.path.abspath(os.path.expanduser(arg)), probe)
         except RuntimeError as e:
             out.append({"repo": arg, "error": str(e)})
             continue
