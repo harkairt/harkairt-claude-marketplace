@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.62",
+  "version": "1.0.63",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -14,6 +14,11 @@
       "name": "general",
       "source": "./plugins/general",
       "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare, /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /plaude (talk to the plaude agent from the prompt box: start a task, follow up, approve its denied rules). Agents: plaude (does a task only through a separate Claude Code session, claude -p, inner model sonnet by default, and reports its result, session id, permission denials, cost and plan usage). Hooks: strip the Claude Code footer from gh comments; let plaude's Bash run only claude -p and its helpers."
+    },
+    {
+      "name": "plaude",
+      "source": "./plugins/plaude",
+      "description": "A plugin that runs a task in a separate Claude Code session (claude -p, on the CLI login and its plan limits) through a stdio MCP server, one turn per tool call, and reports its result, session id, permission denials, cost and plan usage. Inner session defaults: permission mode auto (acceptEdits when auto is not available), model sonnet, effort medium. Tools: run, sessions. Skills: /plaude (talk to plaude from the prompt box: start a task, follow up, approve its denied rules). Sessions and approved rules live in <plugin data folder>/sessions.json."
     },
     {
       "name": "jira",
