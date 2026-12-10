@@ -13,11 +13,9 @@ Run the five Spec Kit steps for one feature, in order. You are the **host**: an 
 |---|---|---|---|---|
 | 1 | specify | `## Specify` | `speckit-specify` | the feature description, word for word |
 | 2 | clarify | `## Clarify` | `speckit-clarify` | none |
-| 3 | plan | `## Plan` | `speckit-plan` | the planning rule |
-| 4 | tasks | `## Tasks` | `speckit-tasks` | the planning rule |
+| 3 | plan | `## Plan` | `speckit-plan` | none |
+| 4 | tasks | `## Tasks` | `speckit-tasks` | none |
 | 5 | analyze | `## Analyze` | `speckit-analyze` | none |
-
-The **planning rule**: "One Task contains its tests and its business logic. Do not make separate test tasks."
 
 The log section is for auto mode only.
 
