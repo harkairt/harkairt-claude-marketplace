@@ -1,0 +1,11 @@
+{
+  "name": "totp",
+  "version": "0.1.0",
+  "description": "Gives agents the TOTP codes of internal test accounts through a stdio MCP server, from its own store of base32 secrets (<plugin data folder>/store.json, mode 600), so the critical TOTP codes stay in your authenticator app. Tools: list (entry names and settings, no seeds), code (the current code of one entry; waits for the next time window when fewer than min_seconds, default 5, are left), add (an agent stores the secret of a test account that it set up 2FA for and gets its first code; it cannot replace an entry). No tool returns a seed. Terminal: totp.py add|list|code|remove, with the secret at a hidden prompt.",
+  "mcpServers": {
+    "totp": {
+      "command": "python3",
+      "args": ["-I", "-B", "${CLAUDE_PLUGIN_ROOT}/totp.py", "serve"]
+    }
+  }
+}
