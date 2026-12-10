@@ -64,6 +64,8 @@ Make each part self-contained for the cold reader. Dereference each name at firs
 
 If the instruction files set a reply format, keep it. Put each part in its nearest section. Give a part with no matching section its own heading.
 
+The debrief is a **reset** of the numbers. If the reply format numbers items, start at 1, even if earlier replies counted higher. Give each item that is still open its new number in the debrief. From the debrief on, a number points to a debrief item, and later replies count on from the debrief.
+
 ## 6. Check as the cold reader
 
 Before you send the debrief, read it as the cold reader:
@@ -71,5 +73,6 @@ Before you send the debrief, read it as the cold reader:
 - Every name resolves.
 - Every open item has an owner or a question.
 - Every claim has evidence or the not-verified mark.
+- Numbered items start at 1.
 
 Fix each miss, then send.
