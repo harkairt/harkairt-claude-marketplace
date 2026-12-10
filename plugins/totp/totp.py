@@ -29,16 +29,20 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 PLUGIN_DATA_NAME = "totp-harkairt-claude-marketplace"
 
 INSTRUCTIONS = (
-    "TOTP codes for internal test accounts only. This server never returns a seed. Call list for the entry names, "
-    "code for the current code of one entry, and add to store the base32 secret of a test account that you set up "
-    "2FA for."
+    "TOTP codes for internal test accounts only: the 2FA, MFA or two-factor code, one-time password (OTP), "
+    "authenticator app code, verification code or security code that a login or a step-up check asks for. When a "
+    "test account asks for such a code, call list for the entry names, then code for the current code of the "
+    "matching entry. When you turn on 2FA for a test account and the site shows a base32 secret (the setup key next "
+    "to the QR code), call add to store it. If no entry matches the account, ask the user. This server never "
+    "returns a secret."
 )
 
 LIST_TOOL = {
     "name": "list",
     "title": "List TOTP entries",
-    "description": "Lists the test-account entries of the TOTP store with name, label, digits, period, algorithm and "
-    "who added each one. Never returns a seed.",
+    "description": "Lists the test-account entries of the TOTP store (2FA, MFA, one-time password, authenticator and "
+    "verification codes) with name, label, digits, period, algorithm and who added each one. Call it first to find "
+    "the entry of an account. Never returns a secret.",
     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 }
@@ -46,8 +50,9 @@ LIST_TOOL = {
 CODE_TOOL = {
     "name": "code",
     "title": "Get a TOTP code",
-    "description": "Returns the current TOTP code of one entry and how long it stays valid. If fewer than "
-    "min_seconds are left, waits for the next time window and returns that code. Never returns the seed.",
+    "description": "Returns the current TOTP code of one test-account entry (the 2FA, MFA, one-time password, OTP, "
+    "authenticator, verification or security code that a login asks for) and how long it stays valid. If fewer "
+    "than min_seconds are left, waits for the next time window and returns that code. Never returns the secret.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -69,10 +74,11 @@ CODE_TOOL = {
 ADD_TOOL = {
     "name": "add",
     "title": "Add a TOTP entry",
-    "description": "Stores the base32 secret of a test account that you set up 2FA for, under a new name, and returns "
-    "its current code to finish the setup. Only for test accounts. Spaces and dashes in the secret are ignored (sites "
-    "often show it in groups of 4). Refuses a name that exists: only the user can replace or remove an entry, in a "
-    "terminal. Never returns the secret.",
+    "description": "Stores the base32 secret of a test account that you set up 2FA, MFA or an authenticator app for "
+    "(the setup key that the site shows next to the QR code), under a new name, and returns its current code to "
+    "finish the setup. Only for test accounts. Spaces and dashes in the secret are ignored (sites often show it in "
+    "groups of 4). Refuses a name that exists: only the user can replace or remove an entry, in a terminal. Never "
+    "returns the secret.",
     "inputSchema": {
         "type": "object",
         "properties": {

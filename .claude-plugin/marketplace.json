@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.70",
+  "version": "1.0.71",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -93,7 +93,7 @@
     {
       "name": "totp",
       "source": "./plugins/totp",
-      "description": "A plugin that gives agents the TOTP codes of internal test accounts through a stdio MCP server, from its own store of base32 secrets (<plugin data folder>/store.json, mode 600), so the critical TOTP codes stay in your authenticator app. Tools: list (entry names, no seeds), code (the current code of one entry), add (an agent stores the secret of a test account that it set up 2FA for; no replace). No tool returns a seed. Terminal: totp.py add|list|code|remove, with the secret at a hidden prompt."
+      "description": "A plugin that gives agents the TOTP codes (2FA, MFA, one-time password, authenticator or verification codes) of internal test accounts through a stdio MCP server, from its own store of base32 secrets (<plugin data folder>/store.json, mode 600), so the critical TOTP codes stay in your authenticator app. Tools: list (entry names, no seeds), code (the current code of one entry), add (an agent stores the secret of a test account that it set up 2FA for; no replace). No tool returns a seed. Terminal: totp.py add|list|code|remove, with the secret at a hidden prompt."
     }
   ]
 }
