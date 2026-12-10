@@ -477,7 +477,7 @@ def parse_args(argv):
     add.add_argument("--period", type=int)
     add.add_argument("--algorithm")
     add.add_argument("--replace", action="store_true", help="Replace an entry that exists.")
-    commands.add_parser("list", parents=[common], help="List the entries, without seeds.")
+    commands.add_parser("list", parents=[common], help="List the entries, without secrets.")
     code = commands.add_parser("code", parents=[common], help="Print the current code of an entry.")
     code.add_argument("name")
     remove = commands.add_parser("remove", parents=[common], help="Remove an entry.")
