@@ -1,7 +1,6 @@
 ---
 name: debrief
 description: Read every source of the current work fresh and write one reply that a cold reader can act on - where the work stands, decisions made and needed, next steps.
-disable-model-invocation: true
 ---
 
 A **debrief** is the opposite of a brief: complete, not short. Write it for a **cold reader**: a person who knows the product from the user's side, did not follow this conversation, and has only this reply and its links. After the debrief, the cold reader knows where the work stands, what is open, which decisions wait, and what comes next.
