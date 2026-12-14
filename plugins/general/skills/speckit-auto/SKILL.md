@@ -26,7 +26,7 @@ Flags come at the start of `$ARGUMENTS`. Read them up to the first word that is 
 | 4 | tasks | `## Tasks` | `speckit-tasks` | none |
 | 5 | tdd-plan | `## TDD plan` | `speckit-tdd-plan` | none |
 | 6 | analyze | `## Analyze` | `speckit-analyze` | none |
-| 7 | tdd-run | `## TDD run` | `speckit-tdd-run` | chosen by each chunk |
+| 7 | tdd-run | none | `speckit-tdd-run` | chosen by each chunk |
 | 8 | implement | `## Implement` | `speckit-implement` | chosen by each chunk |
 | 9 | review | `## Review` | review rounds | the `--review` reviewers |
 
@@ -61,7 +61,7 @@ A **chunk** is one fresh subagent that does the next unfinished part of the step
 1. Start a new subagent: Agent tool, `model: "opus"`, `effort: "high"`, with the subagent prompt below. Its task: the chunk task. No note.
 2. Wait for its report, then act on it:
    - **Blocker**, the chunk failed (an error, or no report), or no progress (**Done** is none while **Remaining** is above 0): go to Stop.
-   - Otherwise print a status line, such as `tdd-run chunk 2: U4 U5 U6 done, 7 remaining`, then its decisions word for word, and append them to the step's log section. A step has one section for all its chunks.
+   - Otherwise print a status line, such as `tdd-run chunk 2: U4 U5 U6 done, 7 remaining`, then, for implement only, its decisions word for word, and append them to `## Implement`. That step has one section for all its chunks. tdd-run records no decisions and has no log section.
    - **Remaining** above 0: start the next chunk at once. **Remaining** 0: the step is done.
 
 Chunk task:
@@ -70,8 +70,8 @@ Chunk task:
 Do the next unfinished part of the <step> step, then end at a green point.
 <chunk scope>
 
-Decisions that earlier chunks of this step made, word for word. Reuse them: a question they settled is no new decision.
-<their decisions, or none>
+<implement only: Decisions that earlier chunks of this step made, word for word. Reuse them: a question they settled is no new decision.
+<their decisions, or none>>
 
 <git line>
 The developer knows about the uncommitted changes from earlier chunks and about the host's automatic_decisions.md. Leave that file out of your commits.
@@ -79,7 +79,7 @@ The developer knows about the uncommitted changes from earlier chunks and about 
 
 Chunk scopes:
 
-- **tdd-run**: Read `<feature folder>/tasks.md` and `<feature folder>/tdd/test-list.md`. Unfinished behaviors are PENDING, RED or GREEN. Take the first tasks.md phase that has an open task with the marker of an unfinished behavior (such as `[U3]`), and pick up to 5 unfinished behaviors from that phase's tasks, in the order tdd-run would pick them. If no task carries such a marker, take them in test-list order. Load Skill(`speckit-tdd-run`) scoped to exactly those behaviors with its own arguments (behavior ids, `resume`, `--no-commit`). Green point: each behavior you started is DONE, BASELINE or BLOCKED, or is an acceptance behavior that stays RED until its units are done. An escape hatch that stops the whole loop and leaves nothing to decide (broken test commands, a red suite before the first cycle, a missing credential or service) is a blocker. Done: the behaviors you took to DONE, BASELINE, BLOCKED or DROPPED. Remaining: the unfinished behaviors in test-list.md. Decisions: record only feature and architecture decisions, which change the behavior, the scope, the data model, a public interface, a dependency or where code lives. Make every TDD decision (test level, test double, test name, cycle order, how to handle a BASELINE, BLOCKED or DROPPED behavior) with your own recommendation, and leave it out of Decisions. If a chunk has no feature or architecture decision, write `Decisions: none`.
+- **tdd-run**: Read `<feature folder>/tasks.md` and `<feature folder>/tdd/test-list.md`. Unfinished behaviors are PENDING, RED or GREEN. Take the first tasks.md phase that has an open task with the marker of an unfinished behavior (such as `[U3]`), and pick up to 5 unfinished behaviors from that phase's tasks, in the order tdd-run would pick them. If no task carries such a marker, take them in test-list order. Load Skill(`speckit-tdd-run`) scoped to exactly those behaviors with its own arguments (behavior ids, `resume`, `--no-commit`). Green point: each behavior you started is DONE, BASELINE or BLOCKED, or is an acceptance behavior that stays RED until its units are done. An escape hatch that stops the whole loop and leaves nothing to decide (broken test commands, a red suite before the first cycle, a missing credential or service) is a blocker. Done: the behaviors you took to DONE, BASELINE, BLOCKED or DROPPED. Remaining: the unfinished behaviors in test-list.md. Decisions: the host records no decisions of this step. Answer each question with your own recommendation, and write `Decisions: none`.
 - **implement**: Read `<feature folder>/tasks.md`. Your tasks are `<task set>`. Take the first phase that has one of your tasks, and pick up to 8 of them in that phase, in order. Load Skill(`speckit-implement`) with the argument "Only tasks <ids>. Leave every other task open." `<marker rule>` Its checklist gate ("proceed anyway?") is a decision. Green point: your tasks are ticked `[X]` and the suite passes. Done: the tasks you ticked. Remaining: your tasks that are still open.
   - TDD on: `<task set>` is "the open tasks with no behavior marker", and `<marker rule>` is "Tasks with a behavior marker belong to tdd-run: leave them as they are, and name the open ones in Result."
   - `--no-tdd`: `<task set>` is "all open tasks", with no `<marker rule>`.

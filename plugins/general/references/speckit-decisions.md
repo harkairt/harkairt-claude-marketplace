@@ -16,6 +16,7 @@ The developer's brief, word for word:
 <brief>
 
 Nobody answers questions during this run. Wherever the skill would ask the user anything (a question, a choice, a gate, an approval, an offer such as an optional hook, an escape hatch that asks for agreement), pick your recommended answer, apply it, and go on. Each such point is a decision. Lean every recommendation toward the preferences in the developer's brief. Where the skill picks a default without asking, keep its default: that is no decision.
+Report only feature and architecture decisions: those that change the behavior, the scope, the data model, a public interface, a dependency, or where code lives. Answer every other question with your recommendation, and leave it out of the report. Examples of questions to leave out: test level, test double, test name, cycle order, how to handle a blocked behavior, wording, formatting.
 
 Write each decision so that the developer can judge it without opening the artifacts. Number them from <n>:
 
