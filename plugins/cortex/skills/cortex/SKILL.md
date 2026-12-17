@@ -25,7 +25,7 @@ It prints the store folder, each file with `(exists)` or `(missing)`, and `missi
 | `RESOURCES.md` | Knowledge across repos | One short line per entry under `## Lessons Learned`, `## Technical Reference` or `## People & Accounts`. A deep dive goes into its own file in the store folder, with a link here. |
 | `ARCHIVE.md` | Finished projects, retired info | `## <name> (completed YYYY-MM-DD)`, then the project's Outcome and Notes |
 | `inbox.md` | Open items | Line 1 is `Last review: never` or `Last review: YYYY-MM-DD`. Then one item per line (see capture). |
-| `daily/YYYY-MM-DD.md` | The log of one day | `# YYYY-MM-DD`, then `- HH:MM <repo>: <what>` per decision or finished task, and `## Review` on review days |
+| `daily/YYYY-MM-DD.md` | The log of one day | `# YYYY-MM-DD`, then `- HH:MM <repo>: <what>` per decision, and `## Review` on review days. The plugin logs commits and PRs itself. |
 
 Priorities: 🔴 P1 urgent and important, 🟡 P2 important but not urgent, 🟢 P3 nice to have, ⚪ P4 someday/maybe. A fact about one repo only goes to auto memory, not to cortex.
 
