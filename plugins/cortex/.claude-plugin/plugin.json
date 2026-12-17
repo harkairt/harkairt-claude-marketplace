@@ -1,0 +1,13 @@
+{
+  "name": "cortex",
+  "version": "0.1.0",
+  "description": "Gives Claude a second brain for all repos, based on the PARA method (Projects, Areas, Resources, Archive): PROJECTS.md with priorities P1-P4 and next actions, AREAS.md, RESOURCES.md (lessons learned, technical reference, people and accounts), ARCHIVE.md, an inbox.md for what comes up during work but is off the current goal (bug, risk, cleanup, question, split-out work, note), and daily notes. Facts about one repo stay in auto memory. Skills: /cortex (status), /cortex init, /cortex capture <text>, /cortex review (routes each inbox item after your yes). Hook: at session start, loads the routing rules, the projects and the lessons, and reminds you to review when the inbox has open items and the last review is older than 1 day.",
+  "userConfig": {
+    "path": {
+      "type": "string",
+      "title": "Cortex folder",
+      "description": "Folder of the cortex store, one for all repos. Empty: ~/cortex. A relative path starts at your home folder.",
+      "required": false
+    }
+  }
+}

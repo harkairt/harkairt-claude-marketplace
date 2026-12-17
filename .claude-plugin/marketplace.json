@@ -3,7 +3,7 @@
   "owner": {
     "name": "harkairt"
   },
-  "version": "1.0.72",
+  "version": "1.0.73",
   "plugins": [
     {
       "name": "print-hook-inputs",
@@ -94,6 +94,11 @@
       "name": "totp",
       "source": "./plugins/totp",
       "description": "A plugin that gives agents the TOTP codes (2FA, MFA, one-time password, authenticator or verification codes) of internal test accounts through a stdio MCP server, from its own store of base32 secrets (<plugin data folder>/store.json, mode 600), so the critical TOTP codes stay in your authenticator app. Tools: list (entry names, no secrets), code (the current code of one entry), add (an agent stores the secret of a test account that it set up 2FA for; no replace). No tool returns a secret. Terminal: totp.py add|list|code|remove, with the secret at a hidden prompt."
+    },
+    {
+      "name": "cortex",
+      "source": "./plugins/cortex",
+      "description": "A plugin that gives Claude a second brain for all repos, based on Tiago Forte's PARA method adapted for AI agents: PROJECTS.md (active work with priorities P1-P4, status, outcome, next action, blocked), AREAS.md (responsibilities with no end, and known issues per repo), RESOURCES.md (lessons learned, technical reference, people and accounts), ARCHIVE.md (finished projects with their dates), inbox.md (what comes up during work but is off the current goal: bug, risk, cleanup, question, split-out work, note, with repo, branch and evidence) and daily notes. Facts about one repo stay in Claude Code's auto memory. Skills: /cortex (status; init creates the missing files, capture <text> adds an inbox item or writes to an obvious destination, review proposes a destination for each inbox item and store cleanups, and acts after your yes). Hook: at session start, loads the routing rules, PROJECTS.md and the lessons learned, and reminds you to run /cortex review when the inbox has open items and the last review is older than 1 day. Store: ~/cortex, or the folder that the path option sets."
     }
   ]
 }
