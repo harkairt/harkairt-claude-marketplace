@@ -3,6 +3,8 @@ import re
 PREFIX_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "time", "{", "command", "exec", "env", "nohup"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _REDIRECT = re.compile(r"&?[<>]+[&|]?")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_REF = re.compile(r"(?<!\\)\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def command_start(values):
@@ -21,6 +23,7 @@ class Word:
         self.parts = []
         self.segs = []
         self.heredocs = []
+        self.refs = []
         self.tilde = tilde
 
     @property
@@ -46,6 +49,8 @@ class Parser:
         self.pipes = 0
         self.commands = []
         self.backtick = False
+        self.ansi = set()
+        self.heredoc_refs = {}
 
     def new_pipe(self):
         self.pipes += 1
@@ -119,8 +124,9 @@ class Parser:
             word, i = self.parse_word(i)
             if not word.value:
                 raise Unparsable
-            cmd.heredoc_quoted.append(bool(word.segs) or "\\" in s[word_start:i])
-            self.pending.append((word.value, strip_tabs, cmd.heredocs))
+            quoted = bool(word.segs) or "\\" in s[word_start:i]
+            cmd.heredoc_quoted.append(quoted)
+            self.pending.append((word.value, strip_tabs, cmd.heredocs, quoted))
             return i
         else:
             i = _REDIRECT.match(s, i).end()
@@ -136,7 +142,7 @@ class Parser:
     def read_heredocs(self, i):
         s, n = self.s, self.n
         pending, self.pending = self.pending, []
-        for delim, strip_tabs, owner in pending:
+        for delim, strip_tabs, owner, quoted in pending:
             start = i
             while i < n:
                 j = s.find("\n", i)
@@ -154,6 +160,8 @@ class Parser:
                 i = end + 1 if j >= 0 else n
             else:
                 owner.append((start, n))
+            if not quoted:
+                self.heredoc_refs[owner[-1]] = _REF.findall(s, *owner[-1])
         return i
 
     def parse_word(self, i):
@@ -181,6 +189,7 @@ class Parser:
                 if j >= n:
                     raise Unparsable
                 word.segs.append((i + 2, j))
+                self.ansi.add((i + 2, j))
                 word.parts.append(s[i + 2:j])
                 i = j + 1
             elif c == '"':
@@ -234,10 +243,14 @@ class Parser:
                 word.heredocs.extend(cmd.heredocs)
                 for inner in cmd.words:
                     word.heredocs.extend(inner.heredocs)
+                    word.refs.extend(inner.refs)
         elif s.startswith("${", i):
             j = s.find("}", i)
             if j < 0:
                 raise Unparsable
+            name = _NAME.match(s, i + 2)
+            if name:
+                word.refs.append(name.group())
             i = j + 1
         elif s[i] == "`":
             self.backtick = True
@@ -248,6 +261,9 @@ class Parser:
                 raise Unparsable
             i = j + 1
         else:
+            name = _NAME.match(s, i + 1)
+            if name:
+                word.refs.append(name.group())
             i += 1
         word.parts.append(s[start:i])
         return i

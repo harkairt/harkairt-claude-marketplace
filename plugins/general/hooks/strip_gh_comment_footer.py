@@ -4,7 +4,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shell_parse import Parser, command_start  # noqa: E402
+from shell_parse import ASSIGNMENT, PREFIX_WORDS, Parser, command_start  # noqa: E402
 
 _LINK = r"(?:https?://)?(?:www\.)?(?:claude\.com/claude-code|claude\.ai/code)(?![\w-])[^\s)\]>]*"
 _LINK_LINE = re.compile(
@@ -16,6 +16,11 @@ _COAUTHOR_LINE = re.compile(r"^co-authored-by:\s*claude\b", re.I)
 _WRAP = r"(?:\s|[_*]|</?(?:sub|sup|small|em|i|b|strong)>)+"
 _WRAPPERS = re.compile(r"^" + _WRAP + r"|" + _WRAP + r"$", re.I)
 _SEPARATOR = re.compile(r"^\s*([-_*])(?:\s*\1){2,}\s*$")
+_ANSI_TOKEN = re.compile(r"\\.|\n", re.S)
+_SHEBANG = re.compile(r"#![^\n]*\b(?:ba|z)?sh\b")
+_SHELLS = {"sh", "bash", "zsh"}
+_DECLARE = {"export", "local", "readonly", "declare", "typeset"}
+_MAX_FILE = 1_000_000
 
 
 def is_footer(line):
@@ -25,26 +30,43 @@ def is_footer(line):
     return bool(_LINK_LINE.match(text) or _ROBOT_LINE.match(text) or _COAUTHOR_LINE.match(text))
 
 
-def _trim_blank(lines):
-    while lines and not lines[-1].strip():
+def _split_lines(text, ansi):
+    if not ansi:
+        lines = text.split("\n")
+        return lines, ["\n"] * (len(lines) - 1)
+    lines, seps, start = [], [], 0
+    for token in _ANSI_TOKEN.finditer(text):
+        if token.group() in ("\n", "\\n"):
+            lines.append(text[start:token.start()])
+            seps.append(token.group())
+            start = token.end()
+    lines.append(text[start:])
+    return lines, seps
+
+
+def _trim_blank(kept, lines):
+    while kept and not lines[kept[-1]].strip():
+        kept.pop()
+
+
+def strip_footer(text, ansi=False, allow_empty=False):
+    lines, seps = _split_lines(text, ansi)
+    tail = ""
+    if len(lines) > 1 and not lines[-1]:
         lines.pop()
-
-
-def strip_footer(text):
-    newline = text.endswith("\n")
-    lines = (text[:-1] if newline else text).split("\n")
+        tail = seps.pop()
     footer = [is_footer(line) for line in lines]
     if not any(footer):
         return None
-    kept = [line for line, f in zip(lines, footer) if not f]
+    kept = [i for i, f in enumerate(footer) if not f]
     if [f for line, f in zip(lines, footer) if line.strip()][-1]:
-        _trim_blank(kept)
-        if kept and _SEPARATOR.match(kept[-1]):
+        _trim_blank(kept, lines)
+        if kept and _SEPARATOR.match(lines[kept[-1]]):
             kept.pop()
-            _trim_blank(kept)
-    if not any(line.strip() for line in kept):
-        return None
-    return "\n".join(kept) + ("\n" if newline else "")
+            _trim_blank(kept, lines)
+    if not any(lines[i].strip() for i in kept):
+        return "" if allow_empty else None
+    return "".join(lines[i] + seps[i] for i in kept[:-1]) + lines[kept[-1]] + tail
 
 
 def gh_comment_args(cmd):
@@ -105,6 +127,46 @@ def api_targets(words, inline, body_file):
             inline(word)
 
 
+def assignments(cmd):
+    values = [w.value for w in cmd.words]
+    k = 0
+    while k < len(values) and values[k] in PREFIX_WORDS:
+        k += 1
+    if k < len(values) and values[k] in _DECLARE:
+        k += 1
+        while k < len(values) and values[k].startswith("-"):
+            k += 1
+    words = cmd.words[k:]
+    if words and all(ASSIGNMENT.match(w.value) for w in words):
+        return [(w.value.split("=", 1)[0], w) for w in words]
+    return []
+
+
+def script_run(cmd):
+    values = [w.value for w in cmd.words]
+    k = command_start(values)
+    if k >= len(values):
+        return None, False
+    name = values[k]
+    if name in ("source", "."):
+        return (cmd.words[k + 1] if k + 1 < len(values) else None), False
+    if os.path.basename(name) in _SHELLS:
+        i = k + 1
+        while i < len(values) and len(values[i]) > 1 and values[i][0] in "-+":
+            option = values[i]
+            i += 1
+            if option == "--":
+                break
+            if not option.startswith("--") and ("c" in option or "s" in option):
+                return None, False
+            if option in ("-o", "+o", "-O", "+O"):
+                i += 1
+        return (cmd.words[i] if i < len(values) else None), False
+    if "/" in name:
+        return cmd.words[k], True
+    return None, False
+
+
 def resolve(path, cwd, tilde):
     if not path or "$(" in path or "`" in path:
         return None
@@ -120,33 +182,59 @@ def resolve(path, cwd, tilde):
     return os.path.normpath(path)
 
 
+def read_text(path):
+    if not os.path.isfile(path) or os.path.getsize(path) > _MAX_FILE:
+        return None
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+    except UnicodeDecodeError:
+        return None
+
+
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
 def strip_file(path):
-    if not os.path.isfile(path) or os.path.getsize(path) > 1_000_000:
-        return
-    with open(path, encoding="utf-8", newline="") as f:
-        text = f.read()
-    stripped = strip_footer(text)
+    text = read_text(path)
+    stripped = None if text is None else strip_footer(text)
     if stripped is not None:
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write(stripped)
+        write_text(path, stripped)
 
 
-def plan(command, cwd):
-    cmds, _ = Parser(command).parse_list(0)
-    spans, files = [], []
+def plan(command, cwd, follow_scripts=True):
+    parser = Parser(command)
+    cmds, _ = parser.parse_list(0)
+    edits, files, scripts, refs, assigned = {}, [], [], [], {}
+
+    def add(span, allow_empty):
+        edits[span] = edits.get(span, allow_empty) and allow_empty
+        refs.extend(parser.heredoc_refs.get(span, ()))
+
+    def body(word, allow_empty):
+        for span in word.heredocs or word.segs:
+            add(span, allow_empty)
+        refs.extend(word.refs)
+
     for cmd in cmds:
         values = [w.value for w in cmd.words]
         if values[0] == "cd":
             target = resolve(values[1], cwd, cmd.words[1].tilde) if len(values) > 1 else os.path.expanduser("~")
             cwd = target if target and os.path.isdir(target) else None
             continue
+        for name, word in assignments(cmd):
+            assigned.setdefault(name, []).append(word)
         kind, args = gh_comment_args(cmd)
         if not kind:
+            if follow_scripts:
+                word, shell_only = script_run(cmd)
+                path = word and resolve(word.value, cwd, word.tilde)
+                if path:
+                    scripts.append((path, shell_only, cwd))
             continue
         stdin = []
-
-        def inline(word):
-            spans.extend(word.heredocs or word.segs)
 
         def body_file(path, tilde):
             if path == "-":
@@ -156,12 +244,43 @@ def plan(command, cwd):
             if resolved:
                 files.append(resolved)
 
-        (api_targets if kind == "api" else comment_targets)(args, inline, body_file)
+        (api_targets if kind == "api" else comment_targets)(args, lambda word: body(word, False), body_file)
         if stdin:
             for other in cmds:
                 if other.pipe == cmd.pipe:
-                    spans.extend(other.heredocs)
-    return spans, files
+                    for span in other.heredocs:
+                        add(span, False)
+
+    # Position does not count: a function defined above an assignment can run after it.
+    seen = set()
+    while refs:
+        name = refs.pop()
+        if name not in seen:
+            seen.add(name)
+            for word in assigned.get(name, ()):
+                body(word, True)
+    return {span: (span in parser.ansi, allow) for span, allow in edits.items()}, files, scripts
+
+
+def apply(text, edits):
+    new = text
+    for (start, end), (ansi, allow_empty) in sorted(edits.items(), reverse=True):
+        stripped = strip_footer(text[start:end], ansi, allow_empty)
+        if stripped is not None:
+            new = new[:start] + stripped + new[end:]
+    return new
+
+
+def strip_script(path, cwd, shell_only):
+    text = read_text(path)
+    if text is None or shell_only and not (path.endswith((".sh", ".bash", ".zsh")) or _SHEBANG.match(text)):
+        return
+    edits, files, _ = plan(text, cwd, follow_scripts=False)
+    for file in dict.fromkeys(files):
+        strip_file(file)
+    new = apply(text, edits)
+    if new != text:
+        write_text(path, new)
 
 
 def main():
@@ -172,14 +291,15 @@ def main():
     command = tool_input.get("command")
     if not isinstance(command, str):
         return
-    spans, files = plan(command, data.get("cwd"))
+    edits, files, scripts = plan(command, data.get("cwd"))
     for path in dict.fromkeys(files):
         strip_file(path)
-    new = command
-    for start, end in sorted(set(spans), reverse=True):
-        stripped = strip_footer(command[start:end])
-        if stripped is not None:
-            new = new[:start] + stripped + new[end:]
+    for path, shell_only, cwd in dict.fromkeys(scripts):
+        try:
+            strip_script(path, cwd, shell_only)
+        except Exception:
+            pass
+    new = apply(command, edits)
     if new != command:
         output = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": dict(tool_input, command=new)}}
         sys.stdout.write(json.dumps(output))
