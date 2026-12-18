@@ -13,7 +13,7 @@
     {
       "name": "general",
       "source": "./plugins/general",
-      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare (claude reviewer chain: pr-verdict, else review-pr, else code-review; or Codex, or both), /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /worktree-janitor, /speckit-prepare, /speckit-auto (flags --no-tdd, --review claude|codex|both|none), /unpack (explain a subject from the ground up, fam:0-10). Hooks: strip the Claude Code footer from gh comments."
+      "description": "A plugin that defines opinionated general goodies. Skills: /pr-epare (claude reviewer chain: pr-verdict, else review-pr, else code-review; or Codex, or both), /demo-recording, /open-pr-review, /open-prs, /interview, /debrief, /worktree-janitor, /speckit-prepare, /speckit-auto (flags --no-tdd, --review claude|codex|both|none), /unpack (explain a subject from the ground up, fam:0-10). Hooks: strip the Claude Code footer from gh comments; load the gitignored AGENTS.local.md into each session, in linked worktrees from the main worktree."
     },
     {
       "name": "plaude",
