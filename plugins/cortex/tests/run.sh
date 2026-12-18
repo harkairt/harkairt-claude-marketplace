@@ -35,7 +35,7 @@ cat > "$STORE/PROJECTS.md" <<'MD'
 
 ## 🔴 P1: Blog Launch
 - **Status:** In progress
-- **Outcome:** 16 posts published
+- **Goal:** 16 posts published
 - **Next action:** Write Week 3 posts
 - **Blocked:** No
 MD

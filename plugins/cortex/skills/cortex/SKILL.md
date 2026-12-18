@@ -20,10 +20,10 @@ It prints the store folder, each file with `(exists)` or `(missing)`, and `missi
 
 | File | Holds | Format |
 |---|---|---|
-| `PROJECTS.md` | Work with an outcome and an end | `## <emoji> P<n>: <name>`, then `- **Status:**`, `- **Outcome:**`, `- **Next action:**`, `- **Blocked:**`, `- **Notes:**` |
+| `PROJECTS.md` | Work with a goal and an end | `## <emoji> P<n>: <name>`, then `- **Status:**`, `- **Goal:**`, `- **Next action:**`, `- **Blocked:**`, `- **Notes:**` |
 | `AREAS.md` | Responsibilities with no end | `## <area>`, then `- **Current status:**`, and optional `- **Cadence:**`, `- **Escalation:**`, `- **Known issues:**` |
 | `RESOURCES.md` | Knowledge across repos | One short line per entry under `## Lessons Learned`, `## Technical Reference` or `## People & Accounts`. A deep dive goes into its own file in the store folder, with a link here. |
-| `ARCHIVE.md` | Finished projects, retired info | `## <name> (completed YYYY-MM-DD)`, then the project's Outcome and Notes |
+| `ARCHIVE.md` | Finished projects, retired info | `## <name> (completed YYYY-MM-DD)`, then `- **Outcome:**` (what was done, written from the project's Goal and its final Status) and the project's `- **Notes:**` |
 | `inbox.md` | Open items | Line 1 is `Last review: never` or `Last review: YYYY-MM-DD`. Then one item per line (see capture). |
 | `daily/YYYY-MM-DD.md` | The log of one day | `# YYYY-MM-DD`, then `- HH:MM <repo>: <what>` per decision, and `## Review` on review days. The plugin logs commits and PRs itself. |
 
@@ -74,7 +74,7 @@ Kinds:
 
 1. Read `inbox.md`, `PROJECTS.md`, `AREAS.md`, `RESOURCES.md`, and each daily note dated after the last review (all daily notes when it is `never`).
 2. Propose one action for each open inbox item:
-   - **project**: a new project with its name, priority, Outcome and Next action, or a change to an existing project.
+   - **project**: a new project with its name, priority, Goal and Next action, or a change to an existing project.
    - **area**: the area and the line to add.
    - **resource**: the `RESOURCES.md` section and the entry.
    - **known issue**: a code finding that the developer does not take on as a project. It goes to the `- **Known issues:**` list of the repo's area `## <repo>` in `AREAS.md`, as `  - <date> <kind> <text> — branch, evidence`. Create the area when it is missing.
