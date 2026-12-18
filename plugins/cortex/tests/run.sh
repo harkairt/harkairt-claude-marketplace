@@ -19,25 +19,78 @@ check() {
   fi
 }
 hook() { OUT="$(printf '%s' "$3" | HOME="$WORK/home" CLAUDE_PLUGIN_OPTION_PATH="$2" "$BASH" "$HOOK" "$1")"; CODE=$?; }
-start() { hook session-start "$1" "{\"source\":\"${2:-startup}\"}"; CTX="$(jq -r .hookSpecificOutput.additionalContext <<< "$OUT")"; MSG="$(jq -r '.systemMessage // ""' <<< "$OUT")"; }
+start() { hook session-start "$1" "$(jq -n --arg s "${2:-startup}" --arg cwd "${3:-$WORK}" '{source: $s, cwd: $cwd}')"; CTX="$(jq -r .hookSpecificOutput.additionalContext <<< "$OUT")"; MSG="$(jq -r '.systemMessage // ""' <<< "$OUT")"; }
+block() { sed -n '/^<projects/,/^<\/projects>$/p' <<< "$CTX"; }
 dir() { OUT="$(cd "${2:-$WORK}" && HOME="$WORK/home" python3 -I -B "$SCRIPT" dir --path "$1")"; CODE=$?; }
 bash_call() { jq -n --arg c "$1" --arg o "$2" --arg e "${3:-}" --arg cwd "${4:-$WORK}" '{tool_name: "Bash", cwd: $cwd, tool_input: {command: $c}, tool_response: {stdout: $o, stderr: $e, interrupted: false, isImage: false}}'; }
-post() { hook post-tool-use "$STORE" "$1"; LAST="$(tail -1 "$NOTE" 2>/dev/null)"; LINES="$(wc -l < "$NOTE" 2>/dev/null | tr -d ' ')"; }
+post() { hook post-tool-use "$STORE" "$1"; CTX=""; [ -n "$OUT" ] && CTX="$(jq -r '.hookSpecificOutput.additionalContext // ""' <<< "$OUT")"; LAST="$(tail -1 "$NOTE" 2>/dev/null)"; LINES="$(wc -l < "$NOTE" 2>/dev/null | tr -d ' ')"; }
+new_repo() { git init -q -b main "$1" && git -C "$1" config user.email t@t && git -C "$1" config user.name t && printf 'a\n' > "$1/a.txt" && git -C "$1" add -A && git -C "$1" commit -qm init; }
 
 mkdir -p "$WORK/home"
+REPO="$WORK/repos/demo-app"
+new_repo "$REPO"
+git -C "$REPO" remote add origin git@github.com:acme/demo-app.git
+MAVIE="$WORK/repos/mavie-app"
+new_repo "$MAVIE"
+git -C "$MAVIE" checkout -q -b fix/mha-444
+WT="$WORK/t3/worktrees/mavie-app/abc123"
+git -C "$MAVIE" worktree add -q -b feat/x "$WT"
+INNO="$WORK/repos/innochat-frontend-new"
+new_repo "$INNO"
+
 STORE="$WORK/store"
 NOTE="$STORE/daily/$TODAY.md"
-mkdir -p "$STORE"
-cat > "$STORE/PROJECTS.md" <<'MD'
-# Active Projects
+mkdir -p "$STORE/projects" "$STORE/areas" "$STORE/archive"
+cat > "$STORE/areas/mavie.md" <<'MD'
+# Mavie
+- **Repos:** mavie-app, mavie-api
+- **Current status:** Main project
+MD
+cat > "$STORE/areas/innochat.md" <<'MD'
+# innochat
+- **Repos:** `innochat-frontend-new`
+- **Current status:** Side project
+MD
+cat > "$STORE/projects/blog-launch.md" <<'MD'
+# Blog Launch
 
 <!-- format help that the hook leaves out -->
-
-## 🔴 P1: Blog Launch
+- **Priority:** 🔴 P1
+- **Repos:** demo-app
+- **Branch:** main
 - **Status:** In progress
 - **Goal:** 16 posts published
 - **Next action:** Write Week 3 posts
 - **Blocked:** No
+
+## Notes
+- **Status:** an old note that the index leaves out
+MD
+cat > "$STORE/projects/mha-444.md" <<'MD'
+# MHA-444 server gaps
+- **Priority:** 🟡 P2
+- **Area:** mavie
+- **Repos:** mavie-app
+- **Branch:** `fix/mha-444`
+- **Status:** PR open
+- **Goal:** PR merged
+- **Next action:** get review
+- **Blocked:** tech-lead approval
+MD
+cat > "$STORE/projects/live-view.md" <<'MD'
+# Live view refresh
+- **Priority:** 🟢 P3
+- **Area:** innochat
+- **Repos:** innochat-frontend-new
+- **Status:** Waiting
+- **Goal:** cap agreed
+- **Next action:** ask the backend dev
+- **Blocked:** No
+MD
+cat > "$STORE/projects/broken.md" <<'MD'
+# Broken
+- **Area:** innochat
+- **Status:** no priority line
 MD
 cat > "$STORE/RESOURCES.md" <<'MD'
 # Resources
@@ -57,16 +110,32 @@ Last review: 2026-01-01
 - [ ] 2026-12-01 🐛 bug Token refresh races — repo `demo`, branch `main`, evidence `src/auth.ts:42`
 - [ ] 2026-12-02 📝 note Rate limit is 100/minute
 MD
-for f in AREAS.md ARCHIVE.md; do cp "$HERE/../templates/$f" "$STORE/$f"; done
+printf 'Moved Dec 18 to projects/, areas/ and archive/ (cortex 0.3.0). Update the file there.\n' > "$STORE/PROJECTS.md"
 
 echo "# session-start"
 start "$WORK/none"
 check "missing store: JSON with the init hint, and a systemMessage" '[ "$CODE" = 0 ] && jq -e ".hookSpecificOutput.hookEventName == \"SessionStart\"" <<< "$OUT" > /dev/null && grep -q "/cortex init" <<< "$CTX" && [ "$MSG" = "Cortex: no store at $WORK/none. Run /cortex init." ]'
 start "$STORE"
-check "sample store: routing rules, project block without comments" 'grep -q "auto memory, not cortex" <<< "$CTX" && grep -q "^## 🔴 P1: Blog Launch$" <<< "$CTX" && ! grep -q "format help" <<< "$CTX"'
+EXPECTED="<projects>
+## No area
+- 🔴 Blog Launch | Status: In progress | Next: Write Week 3 posts | projects/blog-launch.md
+## Mavie (areas/mavie.md)
+- 🟡 MHA-444 server gaps | Status: PR open | Next: get review | Blocked: tech-lead approval | projects/mha-444.md
+## innochat (areas/innochat.md)
+- 🟢 Live view refresh | Status: Waiting | Next: ask the backend dev | projects/live-view.md
+- ⚠️ projects/broken.md: cannot read its header (no Priority 🔴 P1 to ⚪ P4, no Next action). Fix the file.
+</projects>"
+check "no-area session: all projects grouped by area, the broken header named, no comments or notes" 'grep -q "auto memory, not cortex" <<< "$CTX" && grep -q "^Area: none (not in a git repo)" <<< "$CTX" && [ "$(block)" = "$EXPECTED" ] && ! grep -q "format help\|old note" <<< "$CTX"'
 check "sample store: only the Lessons Learned section" 'grep -q "^## Lessons Learned$" <<< "$CTX" && grep -q "trash" <<< "$CTX" && ! grep -q "always deployable" <<< "$CTX"'
-check "sample store: 2 open items (comment not counted), review due, systemMessage" 'grep -q "Inbox: 2 open items, last review 2026-01-01" <<< "$CTX" && grep -q "^Review due" <<< "$CTX" && [ "$MSG" = "Cortex: 2 inbox items, last review Jan 1. Run /cortex review." ]'
+check "old single Last review line: 2 open items, review due, systemMessage" 'grep -q "Inbox: 2 open items, last review 2026-01-01" <<< "$CTX" && grep -q "^Review due" <<< "$CTX" && [ "$MSG" = "Cortex: 2 inbox items, last review Jan 1. Run /cortex review." ]'
+check "stub PROJECTS.md: no old-layout line, nothing missing" '! grep -q "old layout" <<< "$CTX" && ! grep -q "^Missing" <<< "$CTX"'
 check "startup: no compaction line" '! grep -q "not captured yet" <<< "$CTX"'
+start "$STORE" startup "$MAVIE"
+check "area session: only the projects of the area, nothing about other areas" 'grep -q "^Area: Mavie (areas/mavie.md), the area of repo mavie-app" <<< "$CTX" && [ "$(block | grep -c "^- ")" = 1 ] && grep -q "^- 🟡 MHA-444 server gaps" <<< "$CTX" && ! grep -qi "innochat\|Blog Launch\|broken" <<< "$CTX" && grep -q "in the store: areas/mavie.md," <<< "$CTX"'
+start "$STORE" startup "$WT"
+check "worktree of an area repo: the area session" 'grep -q "^Area: Mavie (areas/mavie.md), the area of repo mavie-app" <<< "$CTX" && grep -q "^<projects area=\"mavie\">$" <<< "$CTX"'
+start "$STORE" startup "$INNO"
+check "area session: the broken header of the area is named" 'grep -q "^- ⚠️ projects/broken.md: cannot read its header" <<< "$CTX" && ! grep -q "MHA-444" <<< "$CTX"'
 start "$STORE" compact
 check "compact: the capture line" 'grep -q "has a \`Cortex: not captured yet\` section, capture its items now" <<< "$CTX"'
 sed -i '' "1s/.*/Last review: $TODAY/" "$STORE/inbox.md"
@@ -76,28 +145,41 @@ cp "$STORE/inbox.md" "$WORK/inbox.bak"
 printf 'Last review: never\n' > "$STORE/inbox.md"
 start "$STORE"
 check "empty inbox, never reviewed: no systemMessage" 'grep -q "Inbox: 0 open items, last review never" <<< "$CTX" && [ -z "$MSG" ]'
+cat > "$STORE/inbox.md" <<MD
+Last review mavie: never
+Last review innochat: $TODAY
+Last review no-area: 2026-01-01
+
+- [ ] 2026-12-01 🐛 bug A — repo \`mavie-app\`, branch \`main\`, evidence \`a.ts:1\`
+- [ ] 2026-12-01 🐛 bug B — repo \`mavie-api\`, branch \`main\`, evidence \`b.ts:1\`
+- [ ] 2026-12-01 🐛 bug C — repo \`innochat-frontend-new\`, branch \`main\`, evidence \`c.ts:1\`
+- [ ] 2026-12-02 📝 note D
+MD
+start "$STORE" startup "$MAVIE"
+check "reminder per area: the mavie items and the mavie review" 'grep -q "^Inbox: 2 open items of area mavie, last review never.$" <<< "$CTX" && [ "$MSG" = "Cortex: 2 mavie inbox items, last review never. Run /cortex review." ]'
+start "$STORE" startup "$INNO"
+check "reminder per area: innochat reviewed today, no reminder" 'grep -q "^Inbox: 1 open item of area innochat, last review $TODAY.$" <<< "$CTX" && [ -z "$MSG" ]'
+start "$STORE"
+check "reminder without an area: all items, the oldest review" 'grep -q "^Inbox: 4 open items, last review never.$" <<< "$CTX" && [ "$MSG" = "Cortex: 4 inbox items, last review never. Run /cortex review." ]'
 cp "$WORK/inbox.bak" "$STORE/inbox.md"
+OLD="$WORK/old"
+mkdir -p "$OLD"
+printf '# Active Projects\n\n<!--\n## 🔴 P1: <name>\n-->\n\n## 🟡 P2: Old project\n- **Status:** x\n' > "$OLD/PROJECTS.md"
+start "$OLD"
+check "old layout: one line, and the new folders are missing" '[ "$(grep -c "^PROJECTS.md is the old layout. Move each project to projects/.$" <<< "$CTX")" = 1 ] && grep -q "^Missing: projects/, areas/, archive/, RESOURCES.md, inbox.md" <<< "$CTX"'
 BIG="$WORK/big"
-mkdir -p "$BIG"
-{ echo "# Active Projects"; for i in $(seq 1 120); do printf '## 🟢 P3: Project %s\n- **Next action:** step %s of a long plan\n' "$i" "$i"; done; } > "$BIG/PROJECTS.md"
+mkdir -p "$BIG/projects"
+LONG="$(printf 'waiting on a long chain of reviews %.0s' $(seq 1 12))"
+for i in $(seq 1 120); do printf '# Project %s\n- **Priority:** 🟢 P%s\n- **Status:** %s\n- **Next action:** step %s of a long plan\n' "$i" "$((i % 2 + 3))" "$LONG" "$i" > "$BIG/projects/p$i.md"; done
 start "$BIG"
-check "long PROJECTS.md: truncated, context under 10,000 units" 'grep -q "Truncated: 241 lines" <<< "$CTX" && grep -q "^Missing: AREAS.md, RESOURCES.md, ARCHIVE.md, inbox.md" <<< "$CTX" && [ "$(printf %s "$CTX" | iconv -f UTF-8 -t UTF-16LE | wc -c)" -lt 20000 ]'
+check "120 projects: cut with a note, lines up to 300 characters, context under 10,000 units" 'grep -Eq "^\[Cut for space: [0-9]+ more projects \(.*⚪ P4: [0-9]+\)" <<< "$CTX" && grep -q "^Missing: areas/, archive/, RESOURCES.md, inbox.md" <<< "$CTX" && [ "$(block | python3 -I -c "import sys; print(max(map(len, sys.stdin.read().splitlines())))")" -le 300 ] && [ "$(printf %s "$CTX" | iconv -f UTF-8 -t UTF-16LE | wc -c)" -lt 20000 ]'
 FRESH="$WORK/fresh"
-mkdir -p "$FRESH"
-for f in PROJECTS.md AREAS.md RESOURCES.md ARCHIVE.md inbox.md; do cp "$HERE/../templates/$f" "$FRESH/$f"; done
+mkdir -p "$FRESH/projects" "$FRESH/areas" "$FRESH/archive"
+for f in RESOURCES.md inbox.md; do cp "$HERE/../templates/$f" "$FRESH/$f"; done
 start "$FRESH"
-check "store from the templates: no comments, no empty lessons, 0 items" 'grep -q "^# Active Projects$" <<< "$CTX" && ! grep -q "<!--\|YYYY" <<< "$CTX" && ! grep -q "Lessons Learned\"" <<< "$CTX" && grep -q "Inbox: 0 open items, last review never" <<< "$CTX" && [ -z "$MSG" ]'
+check "store from the templates: no comments, no empty lessons, no projects, 0 items" 'grep -q "^No active projects.$" <<< "$CTX" && ! grep -q "<!--\|YYYY" <<< "$CTX" && ! grep -q "Lessons Learned\"" <<< "$CTX" && grep -q "Inbox: 0 open items, last review never" <<< "$CTX" && [ -z "$MSG" ] && ! grep -q "^Missing" <<< "$CTX"'
 
 echo "# post-tool-use"
-REPO="$WORK/repos/demo-app"
-mkdir -p "$REPO"
-git -C "$REPO" init -q -b main
-git -C "$REPO" remote add origin git@github.com:acme/demo-app.git
-git -C "$REPO" config user.email t@t
-git -C "$REPO" config user.name t
-printf 'a\n' > "$REPO/a.txt"
-git -C "$REPO" add -A
-git -C "$REPO" commit -qm init
 printf 'b\n' > "$REPO/a.txt"
 COMMIT_OUT="$(git -C "$REPO" commit -am "feat: add login")"
 post "$(bash_call "git add -A && git -C '$REPO' commit -am \"feat: add login\"" "$COMMIT_OUT")"
@@ -116,13 +198,22 @@ check "failed commit: nothing logged" '[ -z "$OUT" ] && [ "$LINES" = "$BEFORE" ]
 post "$(bash_call "ls -la" "total 0" "" "$REPO")"
 check "unrelated command: no output, nothing logged" '[ -z "$OUT" ] && [ "$LINES" = "$BEFORE" ]'
 post "$(bash_call "gh pr create --title x --body y" "https://github.com/acme/demo-app/pull/7" "" "$REPO")"
-check "gh pr create: line and context" 'grep -q "demo-app: PR opened https://github.com/acme/demo-app/pull/7$" <<< "$LAST" && jq -r .hookSpecificOutput.additionalContext <<< "$OUT" | grep -q "^Cortex: PR opened https://github.com/acme/demo-app/pull/7. Update the Status and Next action of the matching project in PROJECTS.md"'
+check "gh pr create: line, and the project file of the repo and branch" 'grep -q "demo-app: PR opened https://github.com/acme/demo-app/pull/7$" <<< "$LAST" && [ "$CTX" = "Cortex: PR opened https://github.com/acme/demo-app/pull/7. Read $STORE/projects/blog-launch.md and update its Status and Next action." ]'
 post "$(bash_call "gh pr merge 7 --squash" "" "✓ Squashed and merged pull request acme/demo-app#7 (x)" "$REPO")"
-check "gh pr merge: line and context" 'grep -q "demo-app: PR merged #7$" <<< "$LAST" && jq -e ".hookSpecificOutput.hookEventName == \"PostToolUse\"" <<< "$OUT" > /dev/null'
+check "gh pr merge with a number: line, and the projects of the repo" 'grep -q "demo-app: PR merged #7$" <<< "$LAST" && grep -q "^Cortex: PR merged #7. The PR.s branch is unknown. If the PR belongs to $STORE/projects/blog-launch.md" <<< "$CTX"'
 post "$(jq -n --arg cwd "$WORK" '{tool_name: "mcp__t3-code__pull_request_create", cwd: $cwd, tool_input: {title: "x", body: "y"}, tool_response: [{type: "text", text: "{\"url\":\"https://github.com/acme/demo-app/pull/8\",\"number\":8}"}]}')"
-check "MCP pull_request_create: line from the URL, and context" 'grep -q "demo-app: PR opened https://github.com/acme/demo-app/pull/8$" <<< "$LAST" && grep -q "PR opened https://github.com/acme/demo-app/pull/8" <<< "$OUT"'
+check "MCP pull_request_create: line from the URL, and context" 'grep -q "demo-app: PR opened https://github.com/acme/demo-app/pull/8$" <<< "$LAST" && grep -q "PR opened https://github.com/acme/demo-app/pull/8" <<< "$CTX"'
 post "$(jq -n --arg cwd "$REPO" '{tool_name: "mcp__t3-code__pull_request_merge", cwd: $cwd, tool_input: {number: 8, expectedHeadSha: "abc"}, tool_response: {merged: true}}')"
-check "MCP pull_request_merge without a URL: #number" 'grep -q "demo-app: PR merged #8$" <<< "$LAST" && grep -q "PR merged #8" <<< "$OUT"'
+check "MCP pull_request_merge without a URL: #number" 'grep -q "demo-app: PR merged #8$" <<< "$LAST" && grep -q "PR merged #8" <<< "$CTX"'
+post "$(bash_call "gh pr create --fill" "https://github.com/acme/mavie-app/pull/9" "" "$MAVIE")"
+check "PR from the branch of a project: names that file" 'grep -q "Read $STORE/projects/mha-444.md and update" <<< "$CTX"'
+post "$(bash_call "gh pr create --fill" "https://github.com/acme/mavie-app/pull/10" "" "$WT")"
+check "PR from another branch: the repo's projects, else create one with the area" 'grep -q "No project file has repo mavie-app and branch feat/x. If the PR belongs to $STORE/projects/mha-444.md" <<< "$CTX" && grep -q "create $STORE/projects/<slug>.md from the template .*/project.md with Area mavie.$" <<< "$CTX"'
+post "$(jq -n --arg cwd "$WORK" '{tool_name: "mcp__t3-code__pull_request_create", cwd: $cwd, tool_input: {repository: "acme/mavie-api", head: "feat/y"}, tool_response: {url: "https://github.com/acme/mavie-api/pull/3"}}')"
+check "PR in a repo with no project: create one with the area of the repo" 'grep -q "No project file names repo mavie-api. .* with Area mavie.$" <<< "$CTX"'
+printf 'https://github.com/acme/mavie-app/pull/9\n' >> "$STORE/projects/mha-444.md"
+post "$(bash_call "gh pr merge https://github.com/acme/mavie-app/pull/9" "" "" "$WORK")"
+check "merged PR whose URL a project file has: names it, and the archive" 'grep -q "Read $STORE/projects/mha-444.md and update its Status and Next action; when the PR completes its Goal, move the file to archive/.$" <<< "$CTX"'
 printf 'd\n' > "$REPO/a.txt"
 COMMIT_OUT="$(git -C "$REPO" commit -am "feat: no store")"
 hook post-tool-use "$WORK/none" "$(bash_call "git commit -am 'feat: no store'" "$COMMIT_OUT" "" "$REPO")"
@@ -134,11 +225,15 @@ check "with a store: summary instructions" '[ "$CODE" = 0 ] && grep -q "^Add a s
 hook pre-compact "$WORK/none" '{"trigger":"manual"}'
 check "without a store: nothing" '[ "$CODE" = 0 ] && [ -z "$OUT" ]'
 
-echo "# dir"
+echo "# dir and index"
 dir "$BIG"
-check "dir: lists the missing files" '[ "$CODE" = 0 ] && grep -q "^missing: AREAS.md, RESOURCES.md, ARCHIVE.md, inbox.md$" <<< "$OUT" && grep -q "^inbox.md: .*(missing)$" <<< "$OUT"'
+check "dir: lists the missing folders and files" '[ "$CODE" = 0 ] && grep -q "^missing: areas/, archive/, RESOURCES.md, inbox.md$" <<< "$OUT" && grep -q "^inbox.md: .*(missing)$" <<< "$OUT" && grep -q "^projects/: $BIG/projects (exists)$" <<< "$OUT"'
 dir "$STORE" "$REPO"
-check "dir in a repo: repo, branch, today, now" 'grep -q "^repo: demo-app$" <<< "$OUT" && grep -q "^branch: main$" <<< "$OUT" && grep -q "^today: $TODAY$" <<< "$OUT" && grep -Eq "^now: [0-9]{2}:[0-9]{2}$" <<< "$OUT"'
+check "dir in a repo with no area: repo, branch, area none, today, now" 'grep -q "^repo: demo-app$" <<< "$OUT" && grep -q "^branch: main$" <<< "$OUT" && grep -q "^area: none$" <<< "$OUT" && grep -q "^today: $TODAY$" <<< "$OUT" && grep -Eq "^now: [0-9]{2}:[0-9]{2}$" <<< "$OUT"'
+dir "$STORE" "$WT"
+check "dir in a worktree of an area repo: its area, and the areas" 'grep -q "^repo: mavie-app$" <<< "$OUT" && grep -q "^branch: feat/x$" <<< "$OUT" && grep -q "^area: mavie$" <<< "$OUT" && grep -q "^areas: innochat (innochat-frontend-new); mavie (mavie-app, mavie-api)$" <<< "$OUT"'
+OUT="$(HOME="$WORK/home" python3 -I -B "$SCRIPT" index --path "$STORE")"
+check "index: all projects by area" '[ "$(printf "<projects>\n%s\n</projects>" "$OUT")" = "$EXPECTED" ]'
 
 echo "# path fallback"
 dir ""

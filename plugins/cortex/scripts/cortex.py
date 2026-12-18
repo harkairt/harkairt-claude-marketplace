@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Cortex: one PARA store for all repos (projects, areas, resources, archive,
-inbox, daily notes).
+"""Cortex: one PARA store for all repos: one file per project (projects/) and
+per area (areas/), finished projects (archive/), RESOURCES.md, inbox.md and
+daily notes.
 
-  cortex.py session-start   SessionStart hook: the boot context, and a
-                            reminder on screen when a review is due
+  cortex.py session-start   SessionStart hook: the boot context with the
+                            project index, and a reminder on screen when a
+                            review is due
   cortex.py post-tool-use   PostToolUse hook: logs commits and PRs in today's
-                            daily note, and asks Claude to update the project
-                            of a PR
+                            daily note, and names the project file of a PR
   cortex.py pre-compact     PreCompact hook: instructions for the summary
   cortex.py dir [--path P] [--cwd D]
                             store files, missing files, today, now, repo,
-                            branch, open inbox items, last review
+                            branch, area, areas, open inbox items, last review
+  cortex.py index [--path P]
+                            all projects, one line each, grouped by area
 
 The hooks read their JSON input on stdin and exit 0 on any error.
 
@@ -19,12 +22,19 @@ plugin's userConfig option "path", which Claude Code exports to hooks), else
 ~/cortex. An empty value or an unexpanded ${user_config.path} counts as unset.
 A relative path starts at the home folder.
 
+Each area file names its repos on a `- **Repos:**` line. A session in one of
+those repos, or in a worktree of one, is an area session: it sees only the
+projects and the inbox items of that area. Any other session sees all
+projects, grouped by area. The index comes from the header of each project
+file: the lines before its first ## heading. Nobody keeps an index by hand.
+
 Claude Code cuts an additionalContext over 10,000 UTF-16 units down to a
-2,000-unit preview, so the boot context keeps PROJECTS.md and the lessons
-within budgets.
+2,000-unit preview, so the boot context keeps the project index and the
+lessons within budgets.
 """
 
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -34,15 +44,24 @@ import sys
 import time
 
 DEFAULT = "~/cortex"
-FILES = ("PROJECTS.md", "AREAS.md", "RESOURCES.md", "ARCHIVE.md", "inbox.md")
+LAYOUT = ("projects/", "areas/", "archive/", "RESOURCES.md", "inbox.md")
+OLD_FILES = ("PROJECTS.md", "AREAS.md", "ARCHIVE.md")
 TEMPLATES = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templates"))
-PROJECT_LINES, PROJECT_UNITS = 200, 5000
+INDEX_UNITS = 5000
+LINE_CHARS = 300
 LESSON_LINES, LESSON_UNITS = 40, 1500
 SUBJECT_CHARS = 100
 RECENT_SECONDS = 120
+NO_AREA = "no-area"
+PRIORITIES = {1: "🔴", 2: "🟡", 3: "🟢", 4: "⚪"}
+NOT_BLOCKED = ("", "no", "none", "-")
 
 OPEN_ITEM = re.compile(r"^\s*[-*]\s+\[ \]\s+\S")
-LAST_REVIEW = re.compile(r"^\s*Last review:\s*(\S+)", re.IGNORECASE)
+REVIEW_LINE = re.compile(r"^\s*Last review(?:\s+([^\s:]+))?\s*:\s*(\S+)", re.IGNORECASE)
+ITEM_REPO = re.compile(r"\brepo `([^`]+)`")
+FIELD = re.compile(r"^[-*]\s+\*\*([^*]+?)\*\*\s*(.*?)\s*$")
+PRIORITY = re.compile(r"\bP([1-4])\b")
+OLD_PROJECT = re.compile(r"^##\s+[🔴🟡🟢⚪]", re.MULTILINE)
 COMMENT = re.compile(r"<!--.*?-->[ \t]*\n?", re.DOTALL)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
@@ -58,18 +77,21 @@ SEGMENT_END = re.compile(r"&&|\|\||[;|\n]")
 PR_URL = re.compile(r"https?://[^\s\"'<>\\]+/pull/\d+")
 PR_ARG = re.compile(r"^(?:#?\d+|https?://\S+/pull/\d+)$")
 PR_NUMBER = re.compile(r"#(\d+)")
+HEAD_ARG = re.compile(r"(?:^|\s)(?:--head|-H)(?:=|\s+)(" + QUOTED + ")")
+
+Project = collections.namedtuple("Project", "path title level area repos branch status next blocked problems text")
 
 BOOT = """# Cortex: your second brain
 Store: {store}. One store for all repos, based on PARA (Projects, Areas, Resources, Archive). Write its files with the Write and Edit tools. `/cortex` shows the status. `/cortex init`, `/cortex capture <text>` and `/cortex review` do the rest.
 
 Where things go:
-- The goal you work on across sessions → a project in PROJECTS.md. When its status changes (PR opened, merged, blocked), update its Status, Next action and Blocked. A new goal → a new project with a priority.
-- An ongoing responsibility with no end → AREAS.md.
+- A goal you work on across sessions → its own file, projects/<slug>.md, from the template {templates}/project.md, with a priority and the Area of its repo. Read the project file before you work on that project or update it. When its status changes (PR opened, merged, blocked), update its Status, Next action and Blocked. The project list below comes from the lines above `## Notes` in each file: nobody keeps an index by hand.
+- An ongoing responsibility with no end → its own file, areas/<slug>.md, from {templates}/area.md. Its Repos line names the repos of the area.
 - A lesson from a mistake, reference knowledge, or a person or account that goes across repos → its section in RESOURCES.md.
 - A fact about one repo only → auto memory, not cortex.
 - Something you find during work that the current goal does not need (bug, risk, cleanup, open question, split-out work) → an inbox.md item with repo, branch and evidence (`/cortex capture`). Then go back to the goal.
 - Not sure where it goes → inbox.md.
-- A finished project → ARCHIVE.md, with its completion date.
+- A finished project → move its file to archive/, and add its Completed date and its Outcome.
 - After each decision → one line in today's daily note: `- HH:MM <repo>: <what>` (`date +%H:%M` gives the time). The plugin logs commits and PRs itself.
 
 Priorities:
@@ -77,6 +99,8 @@ Priorities:
 - 🟡 P2 important, not urgent: make regular progress. Keep it moving.
 - 🟢 P3 nice to have: work on it when P1 and P2 are clear.
 - ⚪ P4 someday/maybe: work on it only when the developer asks."""
+
+OLD_LAYOUT = "PROJECTS.md is the old layout. Move each project to projects/."
 
 AFTER_COMPACT = "If the compaction summary has a `Cortex: not captured yet` section, capture its items now."
 
@@ -97,8 +121,14 @@ def store(value=None):
     return os.path.normpath(path), ("path option" if chosen else "default")
 
 
+def exists(folder, name):
+    path = os.path.join(folder, name)
+    return os.path.isdir(path) if name.endswith("/") else os.path.isfile(path)
+
+
 def present(folder):
-    return [name for name in FILES if os.path.isfile(os.path.join(folder, name))]
+    """The layout entries and old files that the store has: empty when there is no store."""
+    return [name for name in LAYOUT + OLD_FILES if exists(folder, name)]
 
 
 def tilde(path):
@@ -135,6 +165,18 @@ def clip(text, max_lines, max_units):
     return text, None
 
 
+def fit(texts, budget):
+    """The texts, cut with … so that together they use at most budget characters.
+    Short texts keep their length; the long ones share the rest."""
+    out, left = list(texts), max(budget, 0)
+    for n, i in enumerate(sorted(range(len(texts)), key=lambda i: len(texts[i]))):
+        cap = left // (len(texts) - n)
+        if len(out[i]) > cap:
+            out[i] = out[i][:max(cap - 1, 0)].rstrip() + "…"
+        left -= len(out[i])
+    return out
+
+
 def section(text, title):
     """A level-2 section with its heading, up to the next level-1 or level-2 heading."""
     found = None
@@ -150,14 +192,205 @@ def section(text, title):
     return "\n".join(found).strip() if found else None
 
 
-def inbox(folder):
-    """(open items, last review): last review is 'never', a date, or None without the line."""
+def header(text):
+    """(title, fields) of a store file: its `# ` heading and its `- **Key:** value` lines
+    before the first lower heading. Keys are in lower case."""
+    title, fields = None, {}
+    for line in uncomment(text).splitlines():
+        if re.match(r"^#{2,6}\s", line):
+            break
+        if re.match(r"^#\s", line):
+            title = title or line[2:].strip() or None
+            continue
+        m = FIELD.match(line)
+        if m:
+            fields.setdefault(m.group(1).rstrip(":").strip().lower(), m.group(2).lstrip(":").strip())
+    return title, fields
+
+
+def plain(value):
+    return (value or "").strip().strip("`").strip()
+
+
+def names(value):
+    """The repo names on a Repos line, in lower case. `owner/name` counts as name."""
+    out = []
+    for part in re.split(r"[,;\s]+", value or ""):
+        part = part.strip("`'\"").rstrip("/").split("/")[-1].lower()
+        part = part[:-4] if part.endswith(".git") else part
+        if part and part not in out:
+            out.append(part)
+    return out
+
+
+def level(value):
+    """The priority 1-4 of a Priority value such as `🔴 P1`, or None."""
+    m = PRIORITY.search(value or "")
+    if m:
+        return int(m.group(1))
+    return next((n for n, emoji in PRIORITIES.items() if emoji in (value or "")), None)
+
+
+def entries(folder, sub):
+    """(store-relative path, text or None) of each .md file in a store folder, by name."""
+    try:
+        found = sorted(n for n in os.listdir(os.path.join(folder, sub)) if n.endswith(".md") and not n.startswith("."))
+    except OSError:
+        return []
+    return [(sub + "/" + n, read(os.path.join(folder, sub, n))) for n in found]
+
+
+def load_areas(folder):
+    """{slug: (name, repo names)} of the area files, by file name."""
+    areas = {}
+    for path, text in entries(folder, "areas"):
+        slug = os.path.basename(path)[:-3]
+        title, fields = header(text or "")
+        areas[slug] = (title or slug, names(fields.get("repos")))
+    return areas
+
+
+def load_projects(folder):
+    """A Project for each file in projects/. problems lists what its header lacks."""
+    out = []
+    for path, text in entries(folder, "projects"):
+        if text is None:
+            out.append(Project(path, None, None, "", [], "", "", "", "", ["cannot read the file"], ""))
+            continue
+        title, f = header(text)
+        rank = level(f.get("priority"))
+        problems = [problem for problem, missing in (
+            ("no `# <name>` line", not title),
+            ("no Priority 🔴 P1 to ⚪ P4", rank is None),
+            ("no Status", not f.get("status")),
+            ("no Next action", not f.get("next action")),
+        ) if missing]
+        out.append(Project(path, title, rank, plain(f.get("area")), names(f.get("repos")), plain(f.get("branch")),
+                           f.get("status", ""), f.get("next action", ""), f.get("blocked", ""), problems, text))
+    return out
+
+
+def repo_area(name, areas):
+    """The slug of the first area whose Repos line names the repo, or None."""
+    key = (name or "").lower()
+    return next((slug for slug, (_, repos) in areas.items() if key and key in repos), None)
+
+
+def project_area(p, areas):
+    """The area of a project: its Area (a slug or an area name), else the area of one of its repos."""
+    key = p.area.lower()
+    for slug, (title, _) in areas.items():
+        if key and key in (slug.lower(), title.lower()):
+            return slug
+    return next((slug for slug, (_, repos) in areas.items() if set(p.repos) & set(repos)), None)
+
+
+def row(p):
+    """One index line of at most LINE_CHARS characters: priority emoji, name, Status,
+    Next action, Blocked when it is not No, and the file."""
+    blocked = "" if p.blocked.strip().rstrip(".").lower() in NOT_BLOCKED else p.blocked
+    labels = ["- {} ".format(PRIORITIES[p.level]), " | Status: ", " | Next: "] + ([" | Blocked: "] if blocked else [])
+    texts = [p.title, p.status, p.next] + ([blocked] if blocked else [])
+    tail = " | " + p.path
+    texts = fit([" ".join(t.split()) for t in texts], LINE_CHARS - len(tail) - sum(map(len, labels)))
+    return "".join(label + text for label, text in zip(labels, texts)) + tail
+
+
+def unreadable(p):
+    return "- ⚠️ {}: cannot read its header ({}). Fix the file.".format(p.path, ", ".join(p.problems))
+
+
+def heading(group, areas):
+    return "## {} (areas/{}.md)".format(areas[group][0], group) if group else "## No area"
+
+
+def index(projects, areas, scope=None, current=None, budget=None):
+    """The index lines. With a scope (an area slug): the projects of that area and of the
+    current repo. Without: all projects, under a heading per area, the area with the highest priority first.
+    P1 first. Over the budget (UTF-16 units) the lowest priorities are cut, and the last
+    line says what was cut. A file whose header cannot be read gets a line that names it."""
+    current = (current or "").lower()
+    group = {p.path: project_area(p, areas) for p in projects}
+    if scope:
+        projects = [p for p in projects if group[p.path] == scope or current in p.repos
+                    or (p.problems and group[p.path] is None)]
+    broken = [p for p in projects if p.problems]
+    lines = {p.path: unreadable(p) for p in broken}
+    used = sum(units(text) + 1 for text in lines.values())
+    heads, kept, cut = set(), [], []
+    for p in sorted((p for p in projects if not p.problems), key=lambda p: (p.level, p.title.lower(), p.path)):
+        text = row(p)
+        cost = units(text) + 1
+        if not scope and group[p.path] not in heads:
+            cost += units(heading(group[p.path], areas)) + 1
+        if cut or (budget is not None and used + cost > budget):
+            cut.append(p)
+            continue
+        used += cost
+        heads.add(group[p.path])
+        kept.append(p)
+        lines[p.path] = text
+
+    if scope:
+        out = [lines[p.path] for p in kept]
+    else:
+        out = []
+        best = {}
+        for p in kept:
+            best.setdefault(group[p.path], p.level)
+        for g in sorted(heads, key=lambda g: (best[g], g is None, areas[g][0].lower() if g else "")):
+            out.append(heading(g, areas))
+            out += [lines[p.path] for p in kept if group[p.path] == g]
+    out += [lines[p.path] for p in broken]
+    if cut:
+        counts = collections.Counter(p.level for p in cut)
+        out.append("[Cut for space: {} more project{} ({}). `/cortex` lists all.]".format(
+            len(cut), "" if len(cut) == 1 else "s",
+            ", ".join("{} P{}: {}".format(PRIORITIES[n], n, counts[n]) for n in sorted(counts))))
+    return out or ["No active projects."]
+
+
+def old_layout(folder):
+    """True when PROJECTS.md still has project blocks (`## ` and a priority emoji)."""
+    text = read(os.path.join(folder, "PROJECTS.md"))
+    return bool(text and OLD_PROJECT.search(uncomment(text)))
+
+
+def inbox(folder, areas):
+    """(item areas, reviews) of inbox.md, or None without it. Each open item maps to the
+    area of the repo that its repo part names, else to no-area. reviews maps an area slug
+    or no-area to its `Last review <area>:` value; '*' holds an old `Last review:` line."""
     text = read(os.path.join(folder, "inbox.md"))
     if text is None:
-        return 0, None
-    lines = COMMENT.sub("", text).splitlines()
-    last = next((m.group(1) for m in map(LAST_REVIEW.match, lines) if m), None)
-    return sum(1 for line in lines if OPEN_ITEM.match(line)), last
+        return None
+    items, reviews = [], {}
+    for line in COMMENT.sub("", text).splitlines():
+        m = REVIEW_LINE.match(line)
+        if m:
+            reviews.setdefault((m.group(1) or "*").lower(), m.group(2))
+        elif OPEN_ITEM.match(line):
+            m = ITEM_REPO.search(line)
+            items.append(repo_area((names(m.group(1)) or [None])[0] if m else None, areas) or NO_AREA)
+    return items, reviews
+
+
+def inbox_scope(box, scope, areas):
+    """(open items, last review) of one area. Without a scope: all items, and the oldest
+    last review of the areas that have open items. A last review is 'never', a date, or
+    None when the area has no line."""
+    items, reviews = box
+
+    def last(key):
+        return reviews.get(key, reviews.get("*"))
+
+    if scope:
+        return items.count(scope), last(scope)
+    values = [last(key) for key in (sorted(set(items)) or list(areas) + [NO_AREA])]
+    if any(value is None for value in values):
+        return len(items), None
+    days = [review_date(value) for value in values]
+    undated = [value for value, day in zip(values, days) if day is None]
+    return len(items), undated[0] if undated else min(days).isoformat()
 
 
 def review_date(last):
@@ -206,8 +439,7 @@ def emit(event, context, message=None):
 def session_start(data):
     folder, source = store()
     shown = tilde(folder)
-    files = present(folder)
-    if not files:
+    if not present(folder):
         emit("SessionStart",
              "Cortex: no store at {} ({}).\nOffer the developer `/cortex init` to create it.".format(
                  shown, "set by the plugin's path option" if source == "path option" else "the default folder"),
@@ -215,18 +447,25 @@ def session_start(data):
         return 0
 
     today = datetime.date.today()
-    out = [BOOT.format(store=shown), ""]
+    name, _ = repo(data.get("cwd") or os.getcwd())
+    areas = load_areas(folder)
+    scope = repo_area(name, areas)
+    out = [BOOT.format(store=shown, templates=tilde(TEMPLATES)), ""]
     if data.get("source") == "compact":
         out += [AFTER_COMPACT, ""]
+    if old_layout(folder):
+        out += [OLD_LAYOUT, ""]
 
-    projects = read(os.path.join(folder, "PROJECTS.md"))
-    if projects is None:
-        out.append("PROJECTS.md is missing.")
+    projects = load_projects(folder)
+    if scope:
+        out.append("Area: {} (areas/{}.md), the area of repo {}. Its projects, P1 first:".format(
+            areas[scope][0], scope, name))
+        out += ['<projects area="{}">'.format(scope)] + index(projects, areas, scope, name, INDEX_UNITS)
     else:
-        text, total = clip(uncomment(projects), PROJECT_LINES, PROJECT_UNITS)
-        if total:
-            text += "\n[Truncated: {} lines in all. Read the file for the rest, and archive finished projects.]".format(total)
-        out += ["<PROJECTS.md>", text, "</PROJECTS.md>"]
+        out.append("Area: none ({}). All projects by area, P1 first:".format(
+            "no area names repo {} on its Repos line".format(name) if name else "not in a git repo"))
+        out += ["<projects>"] + index(projects, areas, budget=INDEX_UNITS)
+    out.append("</projects>")
 
     resources = read(os.path.join(folder, "RESOURCES.md"))
     lessons = section(uncomment(resources), "Lessons Learned") if resources is not None else None
@@ -236,26 +475,30 @@ def session_start(data):
             text += "\n[Truncated: read the full section in RESOURCES.md, and keep lessons short.]"
         out += ["", '<RESOURCES.md section="Lessons Learned">', text, "</RESOURCES.md>"]
 
-    open_items, last = inbox(folder)
+    box = inbox(folder, areas)
     message = None
     out.append("")
-    if "inbox.md" not in files:
+    if box is None:
         out.append("Inbox: inbox.md is missing.")
     else:
-        out.append("Inbox: {} open item{}, last review {}.".format(
-            open_items, "" if open_items == 1 else "s", last or "unknown (no `Last review:` line)"))
-        if review_due(open_items, last, today):
+        count, last = inbox_scope(box, scope, areas)
+        s = "" if count == 1 else "s"
+        out.append("Inbox: {} open item{}{}, last review {}.".format(
+            count, s, " of area " + scope if scope else "",
+            last or "unknown (no `Last review{}:` line)".format(" " + scope if scope else "")))
+        if review_due(count, last, today):
             out.append("Review due: the developer sees a reminder to run /cortex review.")
             day = review_date(last)
-            message = "Cortex: {} inbox item{}, last review {}. Run /cortex review.".format(
-                open_items, "" if open_items == 1 else "s",
+            message = "Cortex: {} {}inbox item{}, last review {}. Run /cortex review.".format(
+                count, scope + " " if scope else "", s,
                 "{} {}".format(day.strftime("%b"), day.day) if day else "never")
 
     note = os.path.join(folder, "daily", today.isoformat() + ".md")
     out.append("Today's daily note: {}{}".format(
         tilde(note), "" if os.path.isfile(note) else " (missing: start it with `# {}`)".format(today.isoformat())))
-    out.append("Read when needed, in the store: {}, daily/".format(", ".join(FILES[1:])))
-    missing = [name for name in FILES if name not in files]
+    out.append("Read when needed, in the store: {}, RESOURCES.md, inbox.md, archive/, daily/".format(
+        "areas/{}.md".format(scope) if scope else "areas/"))
+    missing = [name for name in LAYOUT if not exists(folder, name)]
     if missing:
         out.append("Missing: {}. Offer `/cortex init` to create {}.".format(
             ", ".join(missing), "it" if len(missing) == 1 else "them"))
@@ -313,15 +556,31 @@ def pr_repo(ref, fallback):
     return parts[-3] if PR_URL.fullmatch(ref) and len(parts) >= 5 else fallback()
 
 
+def with_branch(events, cwd):
+    """(kind, ref, repo, branch) for each (kind, ref, head, named repo). head None means
+    the current branch at cwd, which counts only when cwd is the PR's repo; '' is unknown."""
+    if not events:
+        return []
+    name, current = repo(cwd)
+    fallback = name or os.path.basename(cwd.rstrip("/")) or cwd
+    out = []
+    for kind, ref, head, named in events:
+        where = pr_repo(ref, lambda: named or fallback)
+        branch = head if head is not None else (current if name and where.lower() == name.lower() else "")
+        out.append((kind, ref, where, branch or ""))
+    return out
+
+
 def gh_prs(command, output, cwd):
-    """(kind, ref, repo) for each gh pr create or merge in the command."""
+    """(kind, ref, repo, branch) for each gh pr create or merge in the command."""
     urls = PR_URL.findall(output)
     events = []
     for m in GH_PR.finditer(command):
         rest = segment(command, m.end())
         if m.group(1) == "create":
             if urls:
-                events.append(("opened", urls[0]))
+                head = HEAD_ARG.search(rest)
+                events.append(("opened", urls[0], unquote(head.group(1)) if head else None, None))
             continue
         arg = next((t for t in rest.split() if PR_ARG.match(t)), None)
         number = PR_NUMBER.search(output)
@@ -331,22 +590,51 @@ def gh_prs(command, output, cwd):
             ref = "#" + arg if arg[0].isdigit() else arg
         else:
             ref = "#" + number.group(1) if number else ""
-        events.append(("auto-merge" if "--auto" in rest else "merged", ref))
-    return [(kind, ref, pr_repo(ref, lambda: repo_name(cwd))) for kind, ref in events]
+        events.append(("auto-merge" if "--auto" in rest else "merged", ref, "" if arg else None, None))
+    return with_branch(events, cwd)
 
 
 def mcp_prs(name, tool_input, response, cwd):
-    """(kind, ref, repo) for a PR tool of an MCP server."""
+    """(kind, ref, repo, branch) for a PR tool of an MCP server."""
     text = response if isinstance(response, str) else json.dumps(response)
     urls = PR_URL.findall(text.replace("\\/", "/"))
     if MCP_PR.search(name).group(1) == "create":
         kind, ref = "opened", urls[0] if urls else ""
+        head = next((str(tool_input[k]) for k in ("head", "headBranch", "head_branch", "branch") if tool_input.get(k)), None)
     else:
         number = tool_input.get("number")
         kind = "auto-merge" if tool_input.get("auto") is True else "merged"
         ref = urls[0] if urls else "#{}".format(number) if number else ""
+        head = ""
     named = str(tool_input.get("repository") or "").rstrip("/").split("/")[-1]
-    return [(kind, ref, pr_repo(ref, lambda: named or repo_name(cwd)))]
+    return with_branch([(kind, ref, head, named)], cwd)
+
+
+def pr_context(folder, label, kind, ref, where, branch):
+    """The text that asks Claude to update the project file of a PR, or to create one."""
+    head = "Cortex: {}{}.".format(label, " " + ref if ref else "")
+    projects = [p for p in load_projects(folder) if p.text]
+    key = where.lower()
+    url = ref if PR_URL.fullmatch(ref or "") else None
+    mine = [p for p in projects if key in p.repos]
+    found = [p for p in projects if url and url in p.text] or [p for p in mine if branch and p.branch == branch]
+
+    def paths(chosen):
+        return " or ".join(tilde(os.path.join(folder, p.path)) for p in chosen)
+
+    if found:
+        return head + " Read {} and update its Status and Next action{}.".format(
+            paths(found), "; when the PR completes its Goal, move the file to archive/" if kind == "merged" else "")
+    area = repo_area(key, load_areas(folder))
+    create = "create {} from the template {} with Area {}".format(
+        tilde(os.path.join(folder, "projects", "<slug>.md")), tilde(os.path.join(TEMPLATES, "project.md")),
+        area or "none (no area names repo {}: propose one)".format(where))
+    if mine:
+        return head + " {} If the PR belongs to {}, read it and update its Status, Next action and Branch; else {}.".format(
+            "No project file has repo {} and branch {}.".format(where, branch) if branch else "The PR's branch is unknown.",
+            paths(mine), create)
+    return head + " No project file names repo {}. If the PR belongs to an existing project, add the repo to its Repos line and update it; else {}.".format(
+        where, create)
 
 
 def append(folder, entries):
@@ -403,12 +691,11 @@ def post_tool_use(data):
         entries, events = [], mcp_prs(name, tool_input, response, cwd)
 
     contexts = []
-    for kind, ref, where in events:
+    for kind, ref, where, branch in events:
         label = {"opened": "PR opened", "merged": "PR merged", "auto-merge": "PR set to auto-merge"}[kind]
         entries.append("{}: {}{}".format(where, label, " " + ref if ref else ""))
         if kind != "auto-merge":
-            contexts.append("Cortex: {}{}. Update the Status and Next action of the matching project in "
-                            "PROJECTS.md. If no project matches, create one.".format(label, " " + ref if ref else ""))
+            contexts.append(pr_context(folder, label, kind, ref, where, branch))
     if not entries:
         return 0
     append(folder, entries)
@@ -428,12 +715,12 @@ def cmd_dir(args):
     folder, source = store(args.path)
     today = datetime.date.today()
     print("store: {} ({}, {})".format(folder, source, "exists" if os.path.isdir(folder) else "missing"))
-    for name in FILES:
-        path = os.path.join(folder, name)
-        print("{}: {} ({})".format(name, path, "exists" if os.path.isfile(path) else "missing"))
+    for name in LAYOUT:
+        print("{}: {} ({})".format(name, os.path.join(folder, name.rstrip("/")),
+                                   "exists" if exists(folder, name) else "missing"))
     note = os.path.join(folder, "daily", today.isoformat() + ".md")
     print("daily note: {} ({})".format(note, "exists" if os.path.isfile(note) else "missing"))
-    missing = [name for name in FILES if not os.path.isfile(os.path.join(folder, name))]
+    missing = [name for name in LAYOUT if not exists(folder, name)]
     print("missing: {}".format(", ".join(missing) if missing else "none"))
     print("templates: {}".format(TEMPLATES))
     print("today: {}".format(today.isoformat()))
@@ -441,10 +728,23 @@ def cmd_dir(args):
     name, branch = repo(args.cwd or os.getcwd())
     print("repo: {}".format(name or "none (not a git repo)"))
     print("branch: {}".format(branch or "none"))
-    open_items, last = inbox(folder)
-    print("open inbox items: {}".format(open_items))
+    areas = load_areas(folder)
+    scope = repo_area(name, areas)
+    print("area: {}".format(scope or "none"))
+    print("areas: {}".format("; ".join("{} ({})".format(slug, ", ".join(repos) or "no repos")
+                                       for slug, (_, repos) in areas.items()) or "none"))
+    count, last = inbox_scope(inbox(folder, areas) or ([], {}), scope, areas)
+    print("open inbox items: {}".format(count))
     print("last review: {}".format(last or "unknown"))
-    print("review due: {}".format("yes" if review_due(open_items, last, today) else "no"))
+    print("review due: {}".format("yes" if review_due(count, last, today) else "no"))
+    return 0
+
+
+def cmd_index(args):
+    folder, _ = store(args.path)
+    if old_layout(folder):
+        print(OLD_LAYOUT)
+    print("\n".join(index(load_projects(folder), load_areas(folder))))
     return 0
 
 
@@ -459,9 +759,13 @@ def main(argv):
     p = sub.add_parser("dir")
     p.add_argument("--path")
     p.add_argument("--cwd")
+    p = sub.add_parser("index")
+    p.add_argument("--path")
     args = parser.parse_args(argv)
-    if args.command not in HOOKS:
+    if args.command == "dir":
         return cmd_dir(args)
+    if args.command == "index":
+        return cmd_index(args)
     try:
         try:
             data = json.load(sys.stdin)
