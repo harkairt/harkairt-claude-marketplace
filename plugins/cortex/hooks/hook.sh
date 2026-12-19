@@ -5,7 +5,7 @@ command -v python3 > /dev/null || exit 0
 input="$(cat)"
 if [ "${1:-}" = post-tool-use ]; then
   case "$input" in
-    *commit* | *gh*pr* | *pull_request_*) ;;
+    *commit* | *gh*pr* | *pull_request_* | *glab*mr* | *glab*api*) ;;
     *) exit 0 ;;
   esac
 fi

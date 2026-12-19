@@ -213,7 +213,63 @@ post "$(jq -n --arg cwd "$WORK" '{tool_name: "mcp__t3-code__pull_request_create"
 check "PR in a repo with no project: create one with the area of the repo" 'grep -q "No project file names repo mavie-api. .* with Area mavie.$" <<< "$CTX"'
 printf 'https://github.com/acme/mavie-app/pull/9\n' >> "$STORE/projects/mha-444.md"
 post "$(bash_call "gh pr merge https://github.com/acme/mavie-app/pull/9" "" "" "$WORK")"
-check "merged PR whose URL a project file has: names it, and the archive" 'grep -q "Read $STORE/projects/mha-444.md and update its Status and Next action; when the PR completes its Goal, move the file to archive/.$" <<< "$CTX"'
+ARCHIVE_ASK="then compare its Goal with what is now done. Goal met: propose to the developer to move the file to archive/ with Completed $TODAY and an Outcome, and move it only after their yes. Goal not met: update its Status and Next action."
+check "gh pr merge whose URL a project file has: names it, with the archive ask" '[ "$CTX" = "Cortex: PR merged https://github.com/acme/mavie-app/pull/9. Read $STORE/projects/mha-444.md, $ARCHIVE_ASK" ]'
+MRB="http://gitlab.example.com:1080/acme/ai/innochat-frontend-new/-/merge_requests"
+cat > "$STORE/projects/chat-export.md" <<'MD'
+# Chat export
+- **Priority:** 🟡 P2
+- **Area:** innochat
+- **Repos:** innochat-frontend-new
+- **Branch:** feat/export
+- **Status:** In progress
+- **Goal:** export merged
+- **Next action:** open the MR
+- **Blocked:** No
+
+## Notes
+- !144 is the API part
+MD
+post "$(bash_call "glab mr create --fill --yes" "$MRB/143" "
+Creating merge request for feat/export into main in acme/ai/innochat-frontend-new
+remote: To create a merge request for feat/export, visit:
+remote:   $MRB/new?merge_request%5Bsource_branch%5D=feat%2Fexport" "$INNO")"
+check "glab mr create: line with the self-hosted URL, and the project of the source branch" 'grep -q "innochat-frontend-new: MR opened $MRB/143$" <<< "$LAST" && [ "$CTX" = "Cortex: MR opened $MRB/143. Read $STORE/projects/chat-export.md and update its Status and Next action." ]'
+post "$(bash_call "glab mr merge feat/export --squash -y" "✓ Pipeline succeeded.
+✓ Squashed and merged!
+$MRB/143" "" "$INNO")"
+check "glab mr merge: line, and the archive ask" 'grep -q "innochat-frontend-new: MR merged $MRB/143$" <<< "$LAST" && [ "$CTX" = "Cortex: MR merged $MRB/143. Read $STORE/projects/chat-export.md, $ARCHIVE_ASK" ]'
+API_OUT="$(cat <<JSON
+{
+  "id": 9001,
+  "iid": 144,
+  "state": "merged",
+  "merge_when_pipeline_succeeds": false,
+  "author": {"username": "dev", "web_url": "http://gitlab.example.com:1080/dev"},
+  "web_url": "$MRB/144"
+}
+JSON
+)"
+post "$(bash_call "glab api --method PUT projects/:id/merge_requests/144/merge" "$API_OUT" "" "$INNO")"
+check "glab api merge: line from the web_url" 'grep -q "innochat-frontend-new: MR merged $MRB/144$" <<< "$LAST"'
+check "MR !144 in the Notes of a project of the repo: names that file" 'grep -q "^Cortex: MR merged $MRB/144. Read $STORE/projects/chat-export.md, then compare its Goal" <<< "$CTX"'
+API_OUT="$(printf '{"iid": 147, "state": "opened", "web_url": "%s/147"}' "$MRB")"
+post "$(bash_call "glab api projects/:fullpath/merge_requests -f source_branch=feat/export -f target_branch=main -f title=Export" "$API_OUT" "" "$INNO")"
+check "glab api create: line, and the project of the source_branch field" 'grep -q "innochat-frontend-new: MR opened $MRB/147$" <<< "$LAST" && grep -q "Read $STORE/projects/chat-export.md and update" <<< "$CTX"'
+post "$(bash_call "glab mr merge 145 -y" "! Pipeline status: running
+✓ Auto-merge enabled
+$MRB/145" "" "$INNO")"
+check "glab mr merge while the pipeline runs: set to auto-merge, no context" 'grep -q "innochat-frontend-new: MR set to auto-merge $MRB/145$" <<< "$LAST" && [ -z "$OUT" ]'
+BEFORE="$LINES"
+OUTS=""
+post "$(bash_call "glab mr create --fill --yes" "" "ERROR: Another open merge request already exists for this source branch: !143" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab mr merge 146 -y" "! Merge status: not_approved
+$MRB/146" "" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/:id/merge_requests/146/merge" '{"message": "405 Method Not Allowed"}' "glab: 405 Method Not Allowed (HTTP 405)" "$INNO")"; OUTS="$OUTS$OUT"
+API_OUT="$(printf '[{"iid": 143, "state": "merged", "web_url": "%s/143"}]' "$MRB")"
+post "$(bash_call "glab api projects/:id/merge_requests" "$API_OUT" "" "$INNO")"; OUTS="$OUTS$OUT"
+check "failed glab calls and an MR list: nothing logged, no output" '[ -z "$OUTS" ] && [ "$LINES" = "$BEFORE" ]'
+rm -f "$STORE/projects/chat-export.md"
 printf 'd\n' > "$REPO/a.txt"
 COMMIT_OUT="$(git -C "$REPO" commit -am "feat: no store")"
 hook post-tool-use "$WORK/none" "$(bash_call "git commit -am 'feat: no store'" "$COMMIT_OUT" "" "$REPO")"

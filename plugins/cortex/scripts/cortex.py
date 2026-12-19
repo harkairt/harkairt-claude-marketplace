@@ -6,8 +6,9 @@ daily notes.
   cortex.py session-start   SessionStart hook: the boot context with the
                             project index, and a reminder on screen when a
                             review is due
-  cortex.py post-tool-use   PostToolUse hook: logs commits and PRs in today's
-                            daily note, and names the project file of a PR
+  cortex.py post-tool-use   PostToolUse hook: logs commits, PRs and GitLab MRs
+                            in today's daily note, and names the project file
+                            of a PR or MR
   cortex.py pre-compact     PreCompact hook: instructions for the summary
   cortex.py dir [--path P] [--cwd D]
                             store files, missing files, today, now, repo,
@@ -39,6 +40,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -78,6 +80,25 @@ PR_URL = re.compile(r"https?://[^\s\"'<>\\]+/pull/\d+")
 PR_ARG = re.compile(r"^(?:#?\d+|https?://\S+/pull/\d+)$")
 PR_NUMBER = re.compile(r"#(\d+)")
 HEAD_ARG = re.compile(r"(?:^|\s)(?:--head|-H)(?:=|\s+)(" + QUOTED + ")")
+GLAB_MR = re.compile(r"(?:^|[\s;&|(])glab\s+mr\s+(create|new|merge|accept)(?![\w-])")
+GLAB_API = re.compile(r"(?:^|[\s;&|(])glab\s+api(?![\w-])")
+MR_URL = re.compile(r"https?://[^\s\"'<>\\]+/-/merge_requests/\d+")
+MR_SHOWN = re.compile(r"^\s*(https?://\S+/-/merge_requests/\d+)\s*$"
+                      r"|\"web_url\"\s*:\s*\"(https?://[^\"\s]+/-/merge_requests/\d+)\"", re.MULTILINE)
+MR_IID = re.compile(r"(?:/-/merge_requests/|^!)(\d+)$")
+MR_DONE = re.compile(r"(?:^|\s)(?:Merged|Squashed and merged|Rebased and merged)!")
+MR_AUTO = re.compile(r"Auto-merge enabled(?!\.)")
+MR_SOURCE = re.compile(r"Creating (?:draft )?merge request for (\S+) into ")
+SOURCE_ARG = re.compile(r"(?:^|\s)(?:--source-branch|-s)(?:=|\s+)(" + QUOTED + ")")
+MERGE_VALUE_FLAGS = ("-m", "--message", "-R", "--repo", "--sha", "--squash-message")
+API_MR = re.compile(r"^/?(?:api/v4/)?projects/[^/\s]+/merge_requests(?:/(\d+)/merge)?/?(?:\?\S*)?$")
+API_METHOD = re.compile(r"(?:^|\s)(?:-X|--method)(?:=|\s*)([A-Za-z]+)")
+API_BODY = re.compile(r"(?:^|\s)(?:-[fF]|--field|--raw-field|--form|--input)(?:=|\s)")
+API_SOURCE = re.compile(r"(?:^|\s)(?:-[fF]|--field|--raw-field)(?:=|\s+)[\"']?source_branch=([^\s\"']+)")
+API_AUTO = re.compile(r"\b(?:auto_merge|merge_when_pipeline_succeeds)=true\b")
+STATE_MERGED = re.compile(r"\"state\"\s*:\s*\"merged\"")
+STATE_AUTO = re.compile(r"\"merge_when_pipeline_succeeds\"\s*:\s*true")
+REDIRECT = re.compile(r"\s\d*[<>]")
 
 Project = collections.namedtuple("Project", "path title level area repos branch status next blocked problems text")
 
@@ -85,14 +106,14 @@ BOOT = """# Cortex: your second brain
 Store: {store}. One store for all repos, based on PARA (Projects, Areas, Resources, Archive). Write its files with the Write and Edit tools. `/cortex` shows the status. `/cortex init`, `/cortex capture <text>` and `/cortex review` do the rest.
 
 Where things go:
-- A goal you work on across sessions → its own file, projects/<slug>.md, from the template {templates}/project.md, with a priority and the Area of its repo. Read the project file before you work on that project or update it. When its status changes (PR opened, merged, blocked), update its Status, Next action and Blocked. The project list below comes from the lines above `## Notes` in each file: nobody keeps an index by hand.
+- A goal you work on across sessions → its own file, projects/<slug>.md, from the template {templates}/project.md, with a priority and the Area of its repo. Read the project file before you work on that project or update it. When its status changes (PR or MR opened, merged, blocked), update its Status, Next action and Blocked. The project list below comes from the lines above `## Notes` in each file: nobody keeps an index by hand.
 - An ongoing responsibility with no end → its own file, areas/<slug>.md, from {templates}/area.md. Its Repos line names the repos of the area.
 - A lesson from a mistake, reference knowledge, or a person or account that goes across repos → its section in RESOURCES.md.
 - A fact about one repo only → auto memory, not cortex.
 - Something you find during work that the current goal does not need (bug, risk, cleanup, open question, split-out work) → an inbox.md item with repo, branch and evidence (`/cortex capture`). Then go back to the goal.
 - Not sure where it goes → inbox.md.
 - A finished project → move its file to archive/, and add its Completed date and its Outcome.
-- After each decision → one line in today's daily note: `- HH:MM <repo>: <what>` (`date +%H:%M` gives the time). The plugin logs commits and PRs itself.
+- After each decision → one line in today's daily note: `- HH:MM <repo>: <what>` (`date +%H:%M` gives the time). The plugin logs commits, PRs and MRs itself.
 
 Priorities:
 - 🔴 P1 urgent and important: work on it first. Check its status proactively.
@@ -551,28 +572,31 @@ def commits(command, output, cwd):
     return []
 
 
-def pr_repo(ref, fallback):
+def url_repo(ref):
+    """The repo name in a PR or MR URL, or None."""
+    if MR_URL.fullmatch(ref):
+        return ref.split("/-/")[0].rstrip("/").split("/")[-1]
     parts = ref.split("/")
-    return parts[-3] if PR_URL.fullmatch(ref) and len(parts) >= 5 else fallback()
+    return parts[-3] if PR_URL.fullmatch(ref) and len(parts) >= 5 else None
 
 
 def with_branch(events, cwd):
-    """(kind, ref, repo, branch) for each (kind, ref, head, named repo). head None means
-    the current branch at cwd, which counts only when cwd is the PR's repo; '' is unknown."""
+    """(noun, kind, ref, repo, branch) for each (noun, kind, ref, head, named repo). head None
+    means the current branch at cwd, which counts only when cwd is the PR's repo; '' is unknown."""
     if not events:
         return []
     name, current = repo(cwd)
     fallback = name or os.path.basename(cwd.rstrip("/")) or cwd
     out = []
-    for kind, ref, head, named in events:
-        where = pr_repo(ref, lambda: named or fallback)
+    for noun, kind, ref, head, named in events:
+        where = url_repo(ref) or named or fallback
         branch = head if head is not None else (current if name and where.lower() == name.lower() else "")
-        out.append((kind, ref, where, branch or ""))
+        out.append((noun, kind, ref, where, branch or ""))
     return out
 
 
 def gh_prs(command, output, cwd):
-    """(kind, ref, repo, branch) for each gh pr create or merge in the command."""
+    """(noun, kind, ref, repo, branch) for each gh pr create or merge in the command."""
     urls = PR_URL.findall(output)
     events = []
     for m in GH_PR.finditer(command):
@@ -580,7 +604,7 @@ def gh_prs(command, output, cwd):
         if m.group(1) == "create":
             if urls:
                 head = HEAD_ARG.search(rest)
-                events.append(("opened", urls[0], unquote(head.group(1)) if head else None, None))
+                events.append(("PR", "opened", urls[0], unquote(head.group(1)) if head else None, None))
             continue
         arg = next((t for t in rest.split() if PR_ARG.match(t)), None)
         number = PR_NUMBER.search(output)
@@ -590,12 +614,101 @@ def gh_prs(command, output, cwd):
             ref = "#" + arg if arg[0].isdigit() else arg
         else:
             ref = "#" + number.group(1) if number else ""
-        events.append(("auto-merge" if "--auto" in rest else "merged", ref, "" if arg else None, None))
+        events.append(("PR", "auto-merge" if "--auto" in rest else "merged", ref, "" if arg else None, None))
+    return with_branch(events, cwd)
+
+
+def words(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def first_arg(rest, value_flags):
+    """The first word of rest that is neither a flag nor the value of one."""
+    skip = False
+    for word in words(REDIRECT.split(rest)[0]):
+        if skip or word.startswith("-"):
+            skip = not skip and word in value_flags
+            continue
+        return word
+    return None
+
+
+def mr_urls(output):
+    """The MR URLs that glab shows: a URL on a line of its own, or the web_url of a JSON answer."""
+    return [a or b for a, b in MR_SHOWN.findall(output.replace("\\/", "/"))]
+
+
+def mr_merges(output):
+    """(kind, URL or None) for each merge that glab mr merge confirms, in output order."""
+    out, pending = [], None
+    for line in output.splitlines():
+        if MR_DONE.search(line):
+            pending = "merged"
+        elif MR_AUTO.search(line):
+            pending = "auto-merge"
+        elif pending and mr_urls(line):
+            out.append((pending, mr_urls(line)[0]))
+            pending = None
+    return out + ([(pending, None)] if pending else [])
+
+
+def glab_mrs(command, output, cwd):
+    """(noun, kind, ref, repo, branch) for each glab mr create or merge, and each glab api
+    call that creates an MR (POST projects/<id>/merge_requests) or merges one (PUT
+    .../merge_requests/<iid>/merge). Outside a terminal, glab mr create prints the MR URL
+    on a line of its own; glab mr merge prints `✓ Merged!` (or `Squashed and merged!`,
+    `Rebased and merged!`) or `✓ Auto-merge enabled`, then the URL; glab api prints the MR
+    as JSON. A call with no URL or no merge confirmation logs nothing."""
+    shown, merges = mr_urls(output), mr_merges(output)
+    events, opened, merged = [], 0, 0
+    for m in GLAB_MR.finditer(command):
+        rest = segment(command, m.end())
+        if m.group(1) in ("create", "new"):
+            if opened < len(shown):
+                source = MR_SOURCE.search(output) or SOURCE_ARG.search(rest)
+                events.append(("MR", "opened", shown[opened], unquote(source.group(1)) if source else None, None))
+            opened += 1
+            continue
+        if merged >= len(merges):
+            continue
+        kind, url = merges[merged]
+        merged += 1
+        arg = first_arg(rest, MERGE_VALUE_FLAGS)
+        iid = re.fullmatch(r"!?(\d+)", arg or "")
+        link = arg if arg and MR_URL.fullmatch(arg) else None
+        ref = url or link or ("!" + iid.group(1) if iid else "")
+        head = None if arg is None else "" if iid or link else arg
+        events.append(("MR", kind, ref, head, None))
+    for m in GLAB_API.finditer(command):
+        rest = segment(command, m.end())
+        endpoint = next(filter(None, (API_MR.match(word) for word in words(rest))), None)
+        if not endpoint:
+            continue
+        method = API_METHOD.search(rest)
+        method = method.group(1).upper() if method else "POST" if API_BODY.search(rest) else "GET"
+        iid = endpoint.group(1)
+        if iid is None:
+            if method == "POST" and shown:
+                source = API_SOURCE.search(rest)
+                head = source.group(1) if source and not source.group(1).startswith(":") else None
+                events.append(("MR", "opened", shown[0], head, None))
+            continue
+        url = next((u for u in shown if MR_IID.search(u).group(1) == iid), None)
+        if STATE_MERGED.search(output):
+            kind = "merged"
+        elif url and (STATE_AUTO.search(output) or API_AUTO.search(rest)):
+            kind = "auto-merge"
+        else:
+            continue
+        events.append(("MR", kind, url or "!" + iid, "", None))
     return with_branch(events, cwd)
 
 
 def mcp_prs(name, tool_input, response, cwd):
-    """(kind, ref, repo, branch) for a PR tool of an MCP server."""
+    """(noun, kind, ref, repo, branch) for a PR tool of an MCP server."""
     text = response if isinstance(response, str) else json.dumps(response)
     urls = PR_URL.findall(text.replace("\\/", "/"))
     if MCP_PR.search(name).group(1) == "create":
@@ -607,34 +720,43 @@ def mcp_prs(name, tool_input, response, cwd):
         ref = urls[0] if urls else "#{}".format(number) if number else ""
         head = ""
     named = str(tool_input.get("repository") or "").rstrip("/").split("/")[-1]
-    return with_branch([(kind, ref, head, named)], cwd)
+    return with_branch([("PR", kind, ref, head, named)], cwd)
 
 
-def pr_context(folder, label, kind, ref, where, branch):
-    """The text that asks Claude to update the project file of a PR, or to create one."""
+def pr_context(folder, noun, label, kind, ref, where, branch):
+    """The text that asks Claude to update the project file of a PR or MR, or to create one.
+    The project: the one whose file has the URL, else one of the repo whose file has the
+    MR's !iid, else one of the repo and branch. After a merge, Claude checks its Goal."""
     head = "Cortex: {}{}.".format(label, " " + ref if ref else "")
     projects = [p for p in load_projects(folder) if p.text]
     key = where.lower()
-    url = ref if PR_URL.fullmatch(ref or "") else None
+    url = ref if PR_URL.fullmatch(ref or "") or MR_URL.fullmatch(ref or "") else None
+    iid = MR_IID.search(ref or "") if noun == "MR" else None
     mine = [p for p in projects if key in p.repos]
-    found = [p for p in projects if url and url in p.text] or [p for p in mine if branch and p.branch == branch]
+    found = ([p for p in projects if url and re.search(re.escape(url) + r"(?!\d)", p.text)]
+             or [p for p in mine if iid and re.search(r"(?<![\w!])!{}(?!\d)".format(iid.group(1)), p.text)]
+             or [p for p in mine if branch and p.branch == branch])
 
     def paths(chosen):
         return " or ".join(tilde(os.path.join(folder, p.path)) for p in chosen)
 
+    if found and kind == "merged":
+        return head + (" Read {}, then compare its Goal with what is now done. Goal met: propose to the developer"
+                       " to move the file to archive/ with Completed {} and an Outcome, and move it only after"
+                       " their yes. Goal not met: update its Status and Next action.").format(
+            paths(found), datetime.date.today().isoformat())
     if found:
-        return head + " Read {} and update its Status and Next action{}.".format(
-            paths(found), "; when the PR completes its Goal, move the file to archive/" if kind == "merged" else "")
+        return head + " Read {} and update its Status and Next action.".format(paths(found))
     area = repo_area(key, load_areas(folder))
     create = "create {} from the template {} with Area {}".format(
         tilde(os.path.join(folder, "projects", "<slug>.md")), tilde(os.path.join(TEMPLATES, "project.md")),
         area or "none (no area names repo {}: propose one)".format(where))
     if mine:
-        return head + " {} If the PR belongs to {}, read it and update its Status, Next action and Branch; else {}.".format(
-            "No project file has repo {} and branch {}.".format(where, branch) if branch else "The PR's branch is unknown.",
-            paths(mine), create)
-    return head + " No project file names repo {}. If the PR belongs to an existing project, add the repo to its Repos line and update it; else {}.".format(
-        where, create)
+        return head + " {} If the {} belongs to {}, read it and update its Status, Next action and Branch; else {}.".format(
+            "No project file has repo {} and branch {}.".format(where, branch) if branch
+            else "The {}'s branch is unknown.".format(noun), noun, paths(mine), create)
+    return head + " No project file names repo {}. If the {} belongs to an existing project, add the repo to its Repos line and update it; else {}.".format(
+        where, noun, create)
 
 
 def append(folder, entries):
@@ -672,7 +794,7 @@ def post_tool_use(data):
     cwd = data.get("cwd") or os.getcwd()
     if name == "Bash":
         command = tool_input.get("command") or ""
-        if not (GIT_COMMIT.search(command) or GH_PR.search(command)):
+        if not any(r.search(command) for r in (GIT_COMMIT, GH_PR, GLAB_MR, GLAB_API)):
             return 0
     elif not MCP_PR.search(name):
         return 0
@@ -686,16 +808,16 @@ def post_tool_use(data):
         else:
             output = str(response or "")
         entries = commits(command, output, cwd)
-        events = gh_prs(command, output, cwd)
+        events = gh_prs(command, output, cwd) + glab_mrs(command, output, cwd)
     else:
         entries, events = [], mcp_prs(name, tool_input, response, cwd)
 
     contexts = []
-    for kind, ref, where, branch in events:
-        label = {"opened": "PR opened", "merged": "PR merged", "auto-merge": "PR set to auto-merge"}[kind]
+    for noun, kind, ref, where, branch in events:
+        label = "{} {}".format(noun, {"opened": "opened", "merged": "merged", "auto-merge": "set to auto-merge"}[kind])
         entries.append("{}: {}{}".format(where, label, " " + ref if ref else ""))
         if kind != "auto-merge":
-            contexts.append(pr_context(folder, label, kind, ref, where, branch))
+            contexts.append(pr_context(folder, noun, label, kind, ref, where, branch))
     if not entries:
         return 0
     append(folder, entries)

@@ -25,7 +25,7 @@ It prints the store folder, each folder and file with `(exists)` or `(missing)`,
 | `archive/<slug>.md` | Finished projects, retired areas | The project file, moved, with `- **Completed:** YYYY-MM-DD` and `- **Outcome:**` (what was done, written from its Goal and its final Status) added under Blocked. Its Notes stay. |
 | `RESOURCES.md` | Knowledge across repos | One short line per entry under `## Lessons Learned`, `## Technical Reference` or `## People & Accounts`. A deep dive goes into its own file in the store folder, with a link here. |
 | `inbox.md` | Open items | The first lines are `Last review <area>: never` or `Last review <area>: YYYY-MM-DD`, one per area slug plus `no-area`. Then one item per line (see capture). An old single `Last review:` line counts for every area. |
-| `daily/YYYY-MM-DD.md` | The log of one day | `# YYYY-MM-DD`, then `- HH:MM <repo>: <what>` per decision, and `## Review` on review days. The plugin logs commits and PRs itself. |
+| `daily/YYYY-MM-DD.md` | The log of one day | `# YYYY-MM-DD`, then `- HH:MM <repo>: <what>` per decision, and `## Review` on review days. The plugin logs commits, PRs and GitLab MRs itself. |
 
 An inbox item belongs to the area whose Repos line names the repo in its `repo` part. An item with no repo part, or with a repo that no area names, belongs to `no-area`.
 
