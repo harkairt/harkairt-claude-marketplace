@@ -1,6 +1,6 @@
 ---
 name: cortex
-description: Cortex, the developer's second brain for all repos (PARA projects and areas as one file each, resources, archive, plus an inbox). Use when you find something during work that the current goal does not need (a bug, risk, cleanup, open question or split-out work), when a project's status changes, when you learn a lesson, or when the user asks to init, capture into or review cortex.
+description: Cortex, the developer's second brain for all repos (PARA projects and areas as one file each, resources, archive, plus an inbox). Use when you find something during work that the current goal does not need and that also exists on the base branch or in another repo (a bug, risk, cleanup, open question or split-out work), when a project's status changes, when you learn a lesson, or when the user asks to init, capture into or review cortex. A finding about this session's own changes is goal work for 🧩 Gaps, not the inbox, and a split of it needs the developer's yes. A subagent does not capture: it reports its findings to the main agent.
 argument-hint: "[init | capture <text> | review [all]]"
 ---
 
@@ -56,20 +56,26 @@ When every store folder and file is missing, offer `/cortex init`.
 
 ## capture <text>
 
-1. Pick the destination:
+A subagent does not capture. It lists each finding outside its brief in its final report, with repo, branch, evidence and the result of the base-branch test (step 1). The main agent sorts them.
+
+1. For a finding (not a project status change or a lesson), run the base-branch test first. Ask: does the finding also exist on the base branch (the merge-base with the repo's default branch), or in another repo?
+   - Yes → go on with step 2.
+   - No → the finding is about this session's own changes, so it is goal work. Examples: an own change that nobody checked, a skipped step of the session's own process (review, TDD, browser check), an open decision on new code, a bug in new code. Put it in the reply's 🧩 Gaps (what still blocks the goal), never in the inbox. Stop here.
+   - A 🪓 split of own-branch work (the answer is no) needs the developer's yes first. Without the yes, keep the work in 🧩 Gaps and propose the split in the reply's 🦾 Shall I?. Capture it only after the yes. A split of work that also exists on the base branch needs no yes.
+2. Pick the destination:
    - A status change of a project → Read its file in `projects/`, then Edit its Status, Next action, Blocked or Notes.
    - A new goal across sessions → a new `projects/<slug>.md` from `project.md`, with the Area from `area:` and the repo from `repo:`.
    - A lesson → one line under `## Lessons Learned` in `RESOURCES.md`.
    - Another destination that is obvious and exists, such as an area's status or a person → write it there.
    - All else → `inbox.md`.
-2. For the inbox, pick the kind and add one line at the end of `inbox.md` with Edit. If `inbox.md` is missing, Write it from its template with the line at the end.
+3. For the inbox, pick the kind and add one line at the end of `inbox.md` with Edit. If `inbox.md` is missing, Write it from its template with the line at the end.
 
    ```markdown
    - [ ] <today> <kind> <text> — repo `<repo>`, branch `<branch>`, evidence `<repo-relative path:line>`
    ```
 
    Add the part from ` — repo` only when the item is about code. The repo decides the area of the item. Write each evidence file as a repo-relative path in backticks, such as `src/auth/token.ts:42`.
-3. Reply with one line: the kind, the text and the file. Then go back to the goal.
+4. Reply with one line: the kind, the text and the file. Then go back to the goal.
 
 Kinds:
 
@@ -77,7 +83,7 @@ Kinds:
 - ⚠️ risk
 - 🧹 cleanup
 - ❓ question: an open question that needs an answer later
-- 🪓 split: work split out of the current work
+- 🪓 split: work split out of the current work (own-branch work only after the developer's yes)
 - 📝 note: anything else
 
 ## review

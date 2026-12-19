@@ -173,6 +173,37 @@ LONG="$(printf 'waiting on a long chain of reviews %.0s' $(seq 1 12))"
 for i in $(seq 1 120); do printf '# Project %s\n- **Priority:** 🟢 P%s\n- **Status:** %s\n- **Next action:** step %s of a long plan\n' "$i" "$((i % 2 + 3))" "$LONG" "$i" > "$BIG/projects/p$i.md"; done
 start "$BIG"
 check "120 projects: cut with a note, lines up to 300 characters, context under 10,000 units" 'grep -Eq "^\[Cut for space: [0-9]+ more projects \(.*⚪ P4: [0-9]+\)" <<< "$CTX" && grep -q "^Missing: areas/, archive/, RESOURCES.md, inbox.md" <<< "$CTX" && [ "$(block | python3 -I -c "import sys; print(max(map(len, sys.stdin.read().splitlines())))")" -le 300 ] && [ "$(printf %s "$CTX" | iconv -f UTF-8 -t UTF-16LE | wc -c)" -lt 20000 ]'
+items() { grep '^- \[.\] ' <<< "$CTX"; }
+longest() { python3 -I -c "import sys; print(max(map(len, sys.stdin.read().splitlines())))"; }
+cat > "$STORE/inbox.md" <<MD
+Last review: $TODAY
+
+- [ ] 2026-12-01 🐛 bug Own A — repo \`mavie-app\`, branch \`fix/mha-444\`, evidence \`a.ts:1\`
+- [ ] 2026-12-01 ❓ question Own B — repo \`acme/Mavie-App\`, branch \`fix/mha-444\` (same on develop), evidence \`b.ts:1\`
+- [ ] 2026-12-01 🐛 bug Other branch — repo \`mavie-app\`, branch \`main\`, evidence \`c.ts:1\`
+- [ ] 2026-12-01 🐛 bug Other repo — repo \`mavie-api\`, branch \`fix/mha-444\`, evidence \`d.ts:1\`
+- [x] 2026-12-01 🐛 bug Done — repo \`mavie-app\`, branch \`fix/mha-444\`, evidence \`e.ts:1\`
+- [ ] 2026-12-01 📝 note Rename branch \`fix/mha-444\` later — repo \`mavie-app\`
+- [ ] 2026-12-01 🐛 bug On main — repo \`demo-app\`, branch \`main\`, evidence \`f.ts:1\`
+MD
+start "$STORE" startup "$MAVIE"
+EXPECTED_OWN="Inbox items of repo mavie-app and branch fix/mha-444: check each. If this session's goal needs it, put it in 🧩 Gaps and remove its line from inbox.md.
+- [ ] 2026-12-01 🐛 bug Own A — repo \`mavie-app\`, branch \`fix/mha-444\`, evidence \`a.ts:1\`
+- [ ] 2026-12-01 ❓ question Own B — repo \`acme/Mavie-App\`, branch \`fix/mha-444\` (same on develop), evidence \`b.ts:1\`"
+check "branch items: the open items of the repo and branch, after the inbox line, not other branches or repos" '[ "$(grep -A3 "^Inbox: " <<< "$CTX" | sed 1d)" = "$EXPECTED_OWN" ] && [ "$(items | wc -l | tr -d " ")" = 2 ]'
+check "routing text: the base-branch test, own-branch splits and subagents" 'grep -q "^  - First the base-branch test: does it also exist on the base branch" <<< "$CTX" && grep -q "split of own-branch work needs the developer.s yes" <<< "$CTX" && grep -q "A subagent never captures" <<< "$CTX"'
+start "$STORE" startup "$INNO"
+check "branch items: none for this repo and branch, nothing printed" '! grep -q "^Inbox items" <<< "$CTX" && [ -z "$(items)" ]'
+start "$STORE" startup "$REPO"
+check "branch items: main is listed while origin/HEAD is unknown" 'grep -q "^Inbox items of repo demo-app and branch main:" <<< "$CTX" && [ "$(items)" = "- [ ] 2026-12-01 🐛 bug On main — repo \`demo-app\`, branch \`main\`, evidence \`f.ts:1\`" ]'
+git -C "$REPO" update-ref refs/remotes/origin/main HEAD && git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+start "$STORE" startup "$REPO"
+check "branch items: no list on the default branch" '! grep -q "^Inbox items" <<< "$CTX" && [ -z "$(items)" ] && grep -q "^Inbox: 6 open items" <<< "$CTX"'
+cp "$WORK/inbox.bak" "$STORE/inbox.md"
+{ printf 'Last review: %s\n\n' "$TODAY"; for i in $(seq 1 12); do printf -- '- [ ] 2026-12-01 🐛 bug Item %s %s — repo `mavie-app`, branch `fix/mha-444`, evidence `a.ts:%s`\n' "$i" "$([ "$i" = 1 ] && echo "$LONG")" "$i"; done; } > "$BIG/inbox.md"
+start "$BIG" startup "$MAVIE"
+check "12 branch items: 10 shown, each up to 300 characters, the rest counted, context under 10,000 units" '[ "$(items | wc -l | tr -d " ")" = 10 ] && grep -q "evidence \`a.ts:10\`$" <<< "$CTX" && ! grep -q "a.ts:11" <<< "$CTX" && [ "$(items | longest)" -le 300 ] && items | head -1 | grep -q "…$" && grep -q "^\[2 more items of this branch in inbox.md.\]$" <<< "$CTX" && grep -q "^\[Cut for space: " <<< "$CTX" && [ "$(printf %s "$CTX" | iconv -f UTF-8 -t UTF-16LE | wc -c)" -lt 20000 ]'
+rm -f "$BIG/inbox.md"
 FRESH="$WORK/fresh"
 mkdir -p "$FRESH/projects" "$FRESH/areas" "$FRESH/archive"
 for f in RESOURCES.md inbox.md; do cp "$HERE/../templates/$f" "$FRESH/$f"; done
@@ -275,9 +306,20 @@ COMMIT_OUT="$(git -C "$REPO" commit -am "feat: no store")"
 hook post-tool-use "$WORK/none" "$(bash_call "git commit -am 'feat: no store'" "$COMMIT_OUT" "" "$REPO")"
 check "no store: no output, no folder" '[ -z "$OUT" ] && [ ! -e "$WORK/none" ]'
 
+echo "# pre-tool-use"
+write_call() { jq -n --arg f "$1" --arg a "${2:-}" '{tool_name: "Write", cwd: "/", tool_input: {file_path: $f, content: "x"}} + (if $a == "" then {} else {agent_id: $a, agent_type: "general-purpose"} end)'; }
+hook pre-tool-use "$STORE" "$(write_call "$STORE/inbox.md" a1)"
+check "subagent Write of the store's inbox.md: denied with the reason" '[ "$CODE" = 0 ] && jq -e ".hookSpecificOutput.hookEventName == \"PreToolUse\" and .hookSpecificOutput.permissionDecision == \"deny\"" <<< "$OUT" > /dev/null && [ "$(jq -r .hookSpecificOutput.permissionDecisionReason <<< "$OUT")" = "Subagents do not capture to the cortex inbox. List the finding in your final report with repo, branch, evidence and whether it also exists on the base branch." ]'
+hook pre-tool-use "$STORE" "$(jq -n --arg f "$STORE/inbox.md" '{tool_name: "Edit", agent_id: "a2", tool_input: {file_path: $f, old_string: "a", new_string: "b"}}')"
+check "subagent Edit of the store's inbox.md: denied" 'jq -e ".hookSpecificOutput.permissionDecision == \"deny\"" <<< "$OUT" > /dev/null'
+hook pre-tool-use "$STORE" "$(write_call "$STORE/inbox.md")"
+check "main-agent Write of the store's inbox.md: allowed, no output" '[ "$CODE" = 0 ] && [ -z "$OUT" ]'
+hook pre-tool-use "$STORE" "$(write_call "$WORK/repos/inbox.md" a1)"
+check "subagent Write of another inbox.md: allowed, no output" '[ "$CODE" = 0 ] && [ -z "$OUT" ]'
+
 echo "# pre-compact"
 hook pre-compact "$STORE" '{"trigger":"auto","custom_instructions":null}'
-check "with a store: summary instructions" '[ "$CODE" = 0 ] && grep -q "^Add a section named \`Cortex: not captured yet\`" <<< "$OUT" && grep -q "write \`none\`" <<< "$OUT"'
+check "with a store: summary instructions, own-branch findings stay in the open work" '[ "$CODE" = 0 ] && grep -q "^Add a section named \`Cortex: not captured yet\`" <<< "$OUT" && grep -q "write \`none\`" <<< "$OUT" && grep -q "also exists on the base branch" <<< "$OUT" && grep -q "keep it in the summary.s open work" <<< "$OUT"'
 hook pre-compact "$WORK/none" '{"trigger":"manual"}'
 check "without a store: nothing" '[ "$CODE" = 0 ] && [ -z "$OUT" ]'
 

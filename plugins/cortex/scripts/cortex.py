@@ -4,8 +4,11 @@ per area (areas/), finished projects (archive/), RESOURCES.md, inbox.md and
 daily notes.
 
   cortex.py session-start   SessionStart hook: the boot context with the
-                            project index, and a reminder on screen when a
+                            project index and the inbox items of the current
+                            repo and branch, and a reminder on screen when a
                             review is due
+  cortex.py pre-tool-use    PreToolUse hook: denies a subagent's Write or Edit
+                            of inbox.md
   cortex.py post-tool-use   PostToolUse hook: logs commits, PRs and GitLab MRs
                             in today's daily note, and names the project file
                             of a PR or MR
@@ -31,7 +34,8 @@ file: the lines before its first ## heading. Nobody keeps an index by hand.
 
 Claude Code cuts an additionalContext over 10,000 UTF-16 units down to a
 2,000-unit preview, so the boot context keeps the project index and the
-lessons within budgets.
+lessons within budgets. The inbox items of the current branch take their
+units from the index budget.
 """
 
 import argparse
@@ -53,6 +57,7 @@ INDEX_UNITS = 5000
 LINE_CHARS = 300
 LESSON_LINES, LESSON_UNITS = 40, 1500
 SUBJECT_CHARS = 100
+BRANCH_ITEMS = 10
 RECENT_SECONDS = 120
 NO_AREA = "no-area"
 PRIORITIES = {1: "🔴", 2: "🟡", 3: "🟢", 4: "⚪"}
@@ -61,6 +66,8 @@ NOT_BLOCKED = ("", "no", "none", "-")
 OPEN_ITEM = re.compile(r"^\s*[-*]\s+\[ \]\s+\S")
 REVIEW_LINE = re.compile(r"^\s*Last review(?:\s+([^\s:]+))?\s*:\s*(\S+)", re.IGNORECASE)
 ITEM_REPO = re.compile(r"\brepo `([^`]+)`")
+ITEM_BRANCH = re.compile(r"\bbranch `([^`]+)`")
+ORIGIN_HEAD = "refs/remotes/origin/"
 FIELD = re.compile(r"^[-*]\s+\*\*([^*]+?)\*\*\s*(.*?)\s*$")
 PRIORITY = re.compile(r"\bP([1-4])\b")
 OLD_PROJECT = re.compile(r"^##\s+[🔴🟡🟢⚪]", re.MULTILINE)
@@ -111,6 +118,9 @@ Where things go:
 - A lesson from a mistake, reference knowledge, or a person or account that goes across repos → its section in RESOURCES.md.
 - A fact about one repo only → auto memory, not cortex.
 - Something you find during work that the current goal does not need (bug, risk, cleanup, open question, split-out work) → an inbox.md item with repo, branch and evidence (`/cortex capture`). Then go back to the goal.
+  - First the base-branch test: does it also exist on the base branch (the merge-base with the default branch) or in another repo? No → it is about this session's own changes: goal work for 🧩 Gaps, never the inbox.
+  - A 🪓 split of own-branch work needs the developer's yes: until then, keep it in 🧩 Gaps and propose the split in 🦾 Shall I?.
+  - A subagent never captures: its final report lists each finding with repo, branch, evidence and the base-branch test result.
 - Not sure where it goes → inbox.md.
 - A finished project → move its file to archive/, and add its Completed date and its Outcome.
 - After each decision → one line in today's daily note: `- HH:MM <repo>: <what>` (`date +%H:%M` gives the time). The plugin logs commits, PRs and MRs itself.
@@ -125,7 +135,12 @@ OLD_LAYOUT = "PROJECTS.md is the old layout. Move each project to projects/."
 
 AFTER_COMPACT = "If the compaction summary has a `Cortex: not captured yet` section, capture its items now."
 
-PRE_COMPACT = """Add a section named `Cortex: not captured yet` to the summary. In it, list each item from this conversation that is not written to the cortex store yet: a decision, a finding off the current goal (bug, risk, cleanup, open question, split-out work), a lesson, or a change in a project's status. Write one short line per item, with its repo and its evidence (file:line or URL) when it has them. When there are no such items, write `none`."""
+PRE_COMPACT = """Add a section named `Cortex: not captured yet` to the summary. In it, list each item from this conversation that is not written to the cortex store yet: a decision, a finding off the current goal that also exists on the base branch (the merge-base with the default branch) or in another repo (bug, risk, cleanup, open question, split-out work), a lesson, or a change in a project's status. A finding about this session's own changes is goal work: keep it in the summary's open work, not in this section; a split of it goes here only after the developer's yes. Write one short line per item, with its repo and its evidence (file:line or URL) when it has them. When there are no such items, write `none`."""
+
+OWN_ITEMS = "Inbox items of repo {} and branch {}: check each. If this session's goal needs it, put it in 🧩 Gaps and remove its line from inbox.md."
+
+SUBAGENT_CAPTURE = ("Subagents do not capture to the cortex inbox. List the finding in your final report with repo, branch,"
+                    " evidence and whether it also exists on the base branch.")
 
 
 def setting(value):
@@ -450,6 +465,32 @@ def repo(cwd):
     return name, branch or "unknown"
 
 
+def branch_items(folder, cwd, name, branch):
+    """The open inbox lines whose repo part names the repo (matched as for the area) and
+    whose branch part is the current branch, each cut to LINE_CHARS. Empty on a detached
+    HEAD, on the default branch (origin/HEAD), and on any error. The git calls run only
+    when a line matches."""
+    try:
+        text = read(os.path.join(folder, "inbox.md"))
+        if not text or not name or not branch:
+            return []
+        found = []
+        for line in COMMENT.sub("", text).splitlines():
+            m = ITEM_REPO.search(line) if OPEN_ITEM.match(line) else None
+            b = ITEM_BRANCH.search(line, m.end()) if m and (names(m.group(1)) or [None])[0] == name.lower() else None
+            if b and b.group(1).strip() == branch:
+                line = line.strip()
+                found.append(line if len(line) <= LINE_CHARS else line[:LINE_CHARS - 1].rstrip() + "…")
+        if not found or not git(cwd, "symbolic-ref", "-q", "HEAD"):
+            return []
+        default = git(cwd, "symbolic-ref", "-q", ORIGIN_HEAD + "HEAD") or ""
+        if default.startswith(ORIGIN_HEAD) and default[len(ORIGIN_HEAD):] == branch:
+            return []
+        return found
+    except Exception:
+        return []
+
+
 def emit(event, context, message=None):
     out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}
     if message:
@@ -468,7 +509,8 @@ def session_start(data):
         return 0
 
     today = datetime.date.today()
-    name, _ = repo(data.get("cwd") or os.getcwd())
+    cwd = data.get("cwd") or os.getcwd()
+    name, branch = repo(cwd)
     areas = load_areas(folder)
     scope = repo_area(name, areas)
     out = [BOOT.format(store=shown, templates=tilde(TEMPLATES)), ""]
@@ -477,15 +519,22 @@ def session_start(data):
     if old_layout(folder):
         out += [OLD_LAYOUT, ""]
 
+    own = branch_items(folder, cwd, name, branch)
+    if own:
+        more = len(own) - BRANCH_ITEMS
+        own = [OWN_ITEMS.format(name, branch)] + own[:BRANCH_ITEMS] + (
+            ["[{} more item{} of this branch in inbox.md.]".format(more, "" if more == 1 else "s")] if more > 0 else [])
+    budget = INDEX_UNITS - sum(units(line) + 1 for line in own)
+
     projects = load_projects(folder)
     if scope:
         out.append("Area: {} (areas/{}.md), the area of repo {}. Its projects, P1 first:".format(
             areas[scope][0], scope, name))
-        out += ['<projects area="{}">'.format(scope)] + index(projects, areas, scope, name, INDEX_UNITS)
+        out += ['<projects area="{}">'.format(scope)] + index(projects, areas, scope, name, budget)
     else:
         out.append("Area: none ({}). All projects by area, P1 first:".format(
             "no area names repo {} on its Repos line".format(name) if name else "not in a git repo"))
-        out += ["<projects>"] + index(projects, areas, budget=INDEX_UNITS)
+        out += ["<projects>"] + index(projects, areas, budget=budget)
     out.append("</projects>")
 
     resources = read(os.path.join(folder, "RESOURCES.md"))
@@ -513,6 +562,7 @@ def session_start(data):
             message = "Cortex: {} {}inbox item{}, last review {}. Run /cortex review.".format(
                 count, scope + " " if scope else "", s,
                 "{} {}".format(day.strftime("%b"), day.day) if day else "never")
+        out += own
 
     note = os.path.join(folder, "daily", today.isoformat() + ".md")
     out.append("Today's daily note: {}{}".format(
@@ -833,6 +883,22 @@ def pre_compact(data):
     return 0
 
 
+def pre_tool_use(data):
+    """Denies a Write or Edit of the store's inbox.md inside a subagent. Claude Code puts
+    agent_id in the hook input only for a tool call of a subagent (or teammate)."""
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    path = tool_input.get("file_path")
+    if not data.get("agent_id") or data.get("tool_name") not in ("Write", "Edit") or not isinstance(path, str) or not path:
+        return 0
+    path = os.path.join(data.get("cwd") or os.getcwd(), os.path.expanduser(path))
+    folder, _ = store()
+    if os.path.realpath(path) != os.path.realpath(os.path.join(folder, "inbox.md")):
+        return 0
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                             "permissionDecisionReason": SUBAGENT_CAPTURE}}))
+    return 0
+
+
 def cmd_dir(args):
     folder, source = store(args.path)
     today = datetime.date.today()
@@ -870,7 +936,8 @@ def cmd_index(args):
     return 0
 
 
-HOOKS = {"session-start": session_start, "post-tool-use": post_tool_use, "pre-compact": pre_compact}
+HOOKS = {"session-start": session_start, "pre-tool-use": pre_tool_use, "post-tool-use": post_tool_use,
+         "pre-compact": pre_compact}
 
 
 def main(argv):
