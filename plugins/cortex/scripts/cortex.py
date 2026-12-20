@@ -85,8 +85,16 @@ MCP_PR = re.compile(r"pull_request_(create|merge)$")
 SEGMENT_END = re.compile(r"&&|\|\||[;|\n]")
 PR_URL = re.compile(r"https?://[^\s\"'<>\\]+/pull/\d+")
 PR_ARG = re.compile(r"^(?:#?\d+|https?://\S+/pull/\d+)$")
-PR_NUMBER = re.compile(r"#(\d+)")
 HEAD_ARG = re.compile(r"(?:^|\s)(?:--head|-H)(?:=|\s+)(" + QUOTED + ")")
+REPO_ARG = re.compile(r"(?:^|\s)(?:--repo|-R)(?:=|\s+)(" + QUOTED + ")")
+GH_MERGE_FLAGS = ("-A", "--author-email", "-b", "--body", "-F", "--body-file", "--match-head-commit",
+                  "-R", "--repo", "-t", "--subject")
+GH_SAID = (("merged", re.compile(r"(?:Merged|Squashed and merged|Rebased and merged) pull request \S+#(\d+)")),
+           ("auto-merge", re.compile(r"Pull request \S+#(\d+) will be automatically merged")),
+           (None, re.compile(r"Pull request \S+#(\d+) (?:was already merged|is already queued to merge)")))
+GH_SECONDS, GH_BUDGET = 4, 6
+MERGE_SECONDS = 600
+STARTED = time.monotonic()
 GLAB_MR = re.compile(r"(?:^|[\s;&|(])glab\s+mr\s+(create|new|merge|accept)(?![\w-])")
 GLAB_API = re.compile(r"(?:^|[\s;&|(])glab\s+api(?![\w-])")
 MR_URL = re.compile(r"https?://[^\s\"'<>\\]+/-/merge_requests/\d+")
@@ -645,9 +653,49 @@ def with_branch(events, cwd):
     return out
 
 
+def gh_said(output):
+    """{PR number: kind} for each merge result that gh printed; kind None: no new merge."""
+    said = {}
+    for kind, pattern in GH_SAID:
+        for number in pattern.findall(output):
+            said.setdefault(number, kind)
+    return said
+
+
+def gh_view(arg, repo_arg, cwd):
+    """The PR's state, mergedAt, autoMergeRequest and url from gh pr view, or {}."""
+    left = min(GH_SECONDS, STARTED + GH_BUDGET - time.monotonic())
+    if left <= 0:
+        return {}
+    env = {k: v for k, v in os.environ.items() if k != "GH_FORCE_TTY"}
+    env["GH_PROMPT_DISABLED"] = "1"
+    command = ["gh", "pr", "view", *([arg] if arg else []), *(["-R", repo_arg] if repo_arg else []),
+               "--json", "state,mergedAt,autoMergeRequest,url"]
+    try:
+        done = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=left)
+        pr = json.loads(done.stdout) if done.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return pr if isinstance(pr, dict) else {}
+
+
+def recent(stamp):
+    """True for a UTC time such as 2026-12-20T10:00:00Z less than MERGE_SECONDS ago (the
+    longest run of a Bash call), so a merge from before the call does not count."""
+    try:
+        then = datetime.datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return time.time() - then.timestamp() < MERGE_SECONDS
+
+
 def gh_prs(command, output, cwd):
-    """(noun, kind, ref, repo, branch) for each gh pr create or merge in the command."""
+    """(noun, kind, ref, repo, branch) for each gh pr create, and each gh pr merge that merged
+    the PR or set it to auto-merge. Outside a terminal gh pr merge prints no success line, so
+    unless the output tells, gh pr view confirms the merge. An unconfirmed merge logs nothing."""
     urls = PR_URL.findall(output)
+    said = gh_said(output)
     events = []
     for m in GH_PR.finditer(command):
         rest = segment(command, m.end())
@@ -656,15 +704,28 @@ def gh_prs(command, output, cwd):
                 head = HEAD_ARG.search(rest)
                 events.append(("PR", "opened", urls[0], unquote(head.group(1)) if head else None, None))
             continue
-        arg = next((t for t in rest.split() if PR_ARG.match(t)), None)
-        number = PR_NUMBER.search(output)
-        if urls:
-            ref = urls[-1]
-        elif arg:
-            ref = "#" + arg if arg[0].isdigit() else arg
+        if "--disable-auto" in rest:
+            continue
+        arg = first_arg(rest, GH_MERGE_FLAGS)
+        named = bool(PR_ARG.match(arg or ""))
+        link = arg if named and PR_URL.fullmatch(arg) else None
+        number = re.search(r"\d+$", arg).group() if named else next(iter(said), None)
+        repo_arg = REPO_ARG.search(rest)
+        repo_arg = unquote(repo_arg.group(1)) if repo_arg else None
+        if number in said:
+            kind, url = said[number], None
         else:
-            ref = "#" + number.group(1) if number else ""
-        events.append(("PR", "auto-merge" if "--auto" in rest else "merged", ref, "" if arg else None, None))
+            pr = gh_view(arg, repo_arg, cwd)
+            state, auto = pr.get("state"), pr.get("autoMergeRequest")
+            kind = ("merged" if state == "MERGED" and recent(pr.get("mergedAt"))
+                    else "auto-merge" if state == "OPEN" and isinstance(auto, dict) and recent(auto.get("enabledAt"))
+                    else None)
+            url = pr.get("url")
+        if kind is None:
+            continue
+        ref = url if PR_URL.fullmatch(str(url or "")) else link or ("#" + number if number else "")
+        events.append(("PR", kind, ref, None if arg is None else "" if named else arg,
+                       repo_arg.rstrip("/").split("/")[-1] if repo_arg else None))
     return with_branch(events, cwd)
 
 

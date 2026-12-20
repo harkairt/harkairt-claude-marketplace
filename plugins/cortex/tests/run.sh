@@ -18,7 +18,7 @@ check() {
     FAIL=$((FAIL + 1)); echo "FAIL $1"; printf '     out | %s\n' "$OUT"
   fi
 }
-hook() { OUT="$(printf '%s' "$3" | HOME="$WORK/home" CLAUDE_PLUGIN_OPTION_PATH="$2" "$BASH" "$HOOK" "$1")"; CODE=$?; }
+hook() { OUT="$(printf '%s' "$3" | PATH="$WORK/bin:$PATH" HOME="$WORK/home" CLAUDE_PLUGIN_OPTION_PATH="$2" "$BASH" "$HOOK" "$1")"; CODE=$?; }
 start() { hook session-start "$1" "$(jq -n --arg s "${2:-startup}" --arg cwd "${3:-$WORK}" '{source: $s, cwd: $cwd}')"; CTX="$(jq -r .hookSpecificOutput.additionalContext <<< "$OUT")"; MSG="$(jq -r '.systemMessage // ""' <<< "$OUT")"; }
 block() { sed -n '/^<projects/,/^<\/projects>$/p' <<< "$CTX"; }
 dir() { OUT="$(cd "${2:-$WORK}" && HOME="$WORK/home" python3 -I -B "$SCRIPT" dir --path "$1")"; CODE=$?; }
@@ -26,7 +26,16 @@ bash_call() { jq -n --arg c "$1" --arg o "$2" --arg e "${3:-}" --arg cwd "${4:-$
 post() { hook post-tool-use "$STORE" "$1"; CTX=""; [ -n "$OUT" ] && CTX="$(jq -r '.hookSpecificOutput.additionalContext // ""' <<< "$OUT")"; LAST="$(tail -1 "$NOTE" 2>/dev/null)"; LINES="$(wc -l < "$NOTE" 2>/dev/null | tr -d ' ')"; }
 new_repo() { git init -q -b main "$1" && git -C "$1" config user.email t@t && git -C "$1" config user.name t && printf 'a\n' > "$1/a.txt" && git -C "$1" add -A && git -C "$1" commit -qm init; }
 
-mkdir -p "$WORK/home"
+mkdir -p "$WORK/home" "$WORK/bin"
+cat > "$WORK/bin/gh" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$WORK/gh-calls"
+[ "\$1 \$2" = "pr view" ] && [ -f "$WORK/gh-view" ] || { echo "fake gh: no answer for \$*" >&2; exit 1; }
+cat "$WORK/gh-view"
+SH
+chmod +x "$WORK/bin/gh"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+view() { rm -f "$WORK/gh-calls" "$WORK/gh-view"; [ -n "${1:-}" ] && printf '%s' "$1" > "$WORK/gh-view"; true; }
 REPO="$WORK/repos/demo-app"
 new_repo "$REPO"
 git -C "$REPO" remote add origin git@github.com:acme/demo-app.git
@@ -230,8 +239,9 @@ post "$(bash_call "ls -la" "total 0" "" "$REPO")"
 check "unrelated command: no output, nothing logged" '[ -z "$OUT" ] && [ "$LINES" = "$BEFORE" ]'
 post "$(bash_call "gh pr create --title x --body y" "https://github.com/acme/demo-app/pull/7" "" "$REPO")"
 check "gh pr create: line, and the project file of the repo and branch" 'grep -q "demo-app: PR opened https://github.com/acme/demo-app/pull/7$" <<< "$LAST" && [ "$CTX" = "Cortex: PR opened https://github.com/acme/demo-app/pull/7. Read $STORE/projects/blog-launch.md and update its Status and Next action." ]'
+view
 post "$(bash_call "gh pr merge 7 --squash" "" "✓ Squashed and merged pull request acme/demo-app#7 (x)" "$REPO")"
-check "gh pr merge with a number: line, and the projects of the repo" 'grep -q "demo-app: PR merged #7$" <<< "$LAST" && grep -q "^Cortex: PR merged #7. The PR.s branch is unknown. If the PR belongs to $STORE/projects/blog-launch.md" <<< "$CTX"'
+check "gh pr merge with a number and gh's success line (a terminal): line, and the projects of the repo, no gh call" 'grep -q "demo-app: PR merged #7$" <<< "$LAST" && grep -q "^Cortex: PR merged #7. The PR.s branch is unknown. If the PR belongs to $STORE/projects/blog-launch.md" <<< "$CTX" && [ ! -e "$WORK/gh-calls" ]'
 post "$(jq -n --arg cwd "$WORK" '{tool_name: "mcp__t3-code__pull_request_create", cwd: $cwd, tool_input: {title: "x", body: "y"}, tool_response: [{type: "text", text: "{\"url\":\"https://github.com/acme/demo-app/pull/8\",\"number\":8}"}]}')"
 check "MCP pull_request_create: line from the URL, and context" 'grep -q "demo-app: PR opened https://github.com/acme/demo-app/pull/8$" <<< "$LAST" && grep -q "PR opened https://github.com/acme/demo-app/pull/8" <<< "$CTX"'
 post "$(jq -n --arg cwd "$REPO" '{tool_name: "mcp__t3-code__pull_request_merge", cwd: $cwd, tool_input: {number: 8, expectedHeadSha: "abc"}, tool_response: {merged: true}}')"
@@ -243,9 +253,45 @@ check "PR from another branch: the repo's projects, else create one with the are
 post "$(jq -n --arg cwd "$WORK" '{tool_name: "mcp__t3-code__pull_request_create", cwd: $cwd, tool_input: {repository: "acme/mavie-api", head: "feat/y"}, tool_response: {url: "https://github.com/acme/mavie-api/pull/3"}}')"
 check "PR in a repo with no project: create one with the area of the repo" 'grep -q "No project file names repo mavie-api. .* with Area mavie.$" <<< "$CTX"'
 printf 'https://github.com/acme/mavie-app/pull/9\n' >> "$STORE/projects/mha-444.md"
+view "{\"state\":\"MERGED\",\"mergedAt\":\"$NOW\",\"autoMergeRequest\":null,\"url\":\"https://github.com/acme/mavie-app/pull/9\"}"
 post "$(bash_call "gh pr merge https://github.com/acme/mavie-app/pull/9" "" "" "$WORK")"
 ARCHIVE_ASK="then compare its Goal with what is now done. Goal met: propose to the developer to move the file to archive/ with Completed $TODAY and an Outcome, and move it only after their yes. Goal not met: update its Status and Next action."
 check "gh pr merge whose URL a project file has: names it, with the archive ask" '[ "$CTX" = "Cortex: PR merged https://github.com/acme/mavie-app/pull/9. Read $STORE/projects/mha-444.md, $ARCHIVE_ASK" ]'
+BEFORE="$LINES"
+view '{"state":"OPEN","mergedAt":null,"autoMergeRequest":null,"url":"https://github.com/acme/demo-app/pull/7"}'
+post "$(bash_call "gh pr merge 7 --squash; git status" "On branch main
+nothing to commit, working tree clean" "X Pull request acme/demo-app#7 is not mergeable: the base branch policy prohibits the merge.
+To have the pull request merged after all the requirements have been met, add the \`--auto\` flag.
+To use administrator privileges to immediately merge the pull request, add the \`--admin\` flag." "$REPO")"
+check "failed gh pr merge: gh pr view says OPEN, nothing logged, no output" '[ -z "$OUT" ] && [ "$LINES" = "$BEFORE" ] && grep -q "^pr view 7 --json " "$WORK/gh-calls"'
+OUTS=""
+view "{\"state\":\"MERGED\",\"mergedAt\":\"$NOW\",\"autoMergeRequest\":null,\"url\":\"https://github.com/acme/demo-app/pull/7\"}"
+post "$(bash_call "gh pr merge 7 --squash" "" "! Pull request acme/demo-app#7 was already merged" "$REPO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "gh pr merge 7 --squash" "" "! Pull request acme/demo-app#7 is already queued to merge" "$REPO")"; OUTS="$OUTS$OUT"
+check "gh pr merge of a PR that was already merged or queued: nothing logged, no gh call" '[ -z "$OUTS" ] && [ "$LINES" = "$BEFORE" ] && [ ! -e "$WORK/gh-calls" ]'
+MERGED_9="{\"state\":\"MERGED\",\"mergedAt\":\"$NOW\",\"autoMergeRequest\":null,\"url\":\"https://github.com/acme/mavie-app/pull/9\"}"
+view "$MERGED_9"
+post "$(bash_call "gh pr merge 9 --squash --delete-branch" "" "" "$MAVIE")"
+check "successful gh pr merge, no output: gh pr view says MERGED, the line with its URL, and the archive ask" 'grep -q "mavie-app: PR merged https://github.com/acme/mavie-app/pull/9$" <<< "$LAST" && [ "$CTX" = "Cortex: PR merged https://github.com/acme/mavie-app/pull/9. Read $STORE/projects/mha-444.md, $ARCHIVE_ASK" ] && grep -q "^pr view 9 --json " "$WORK/gh-calls"'
+view "{\"state\":\"OPEN\",\"mergedAt\":null,\"autoMergeRequest\":{\"mergeMethod\":\"SQUASH\",\"enabledAt\":\"$NOW\"},\"url\":\"https://github.com/acme/mavie-app/pull/11\"}"
+post "$(bash_call "gh pr merge 11 --auto --squash" "" "" "$MAVIE")"
+check "gh pr merge --auto, checks pending: gh pr view shows auto-merge, set to auto-merge, no context" 'grep -q "mavie-app: PR set to auto-merge https://github.com/acme/mavie-app/pull/11$" <<< "$LAST" && [ -z "$OUT" ]'
+view "$MERGED_9"
+post "$(bash_call "gh pr merge --auto --squash" "" "" "$MAVIE")"
+check "gh pr merge --auto of a mergeable PR (merges at once), current branch: PR merged, with the archive ask" 'grep -q "mavie-app: PR merged https://github.com/acme/mavie-app/pull/9$" <<< "$LAST" && [ "$CTX" = "Cortex: PR merged https://github.com/acme/mavie-app/pull/9. Read $STORE/projects/mha-444.md, $ARCHIVE_ASK" ] && grep -q "^pr view --json " "$WORK/gh-calls"'
+BEFORE="$LINES"
+view
+post "$(bash_call "gh pr merge 12 --squash 2>&1 | tail -3" "" "" "$MAVIE")"
+check "gh pr view fails: nothing logged, no output" '[ -z "$OUT" ] && [ "$LINES" = "$BEFORE" ] && grep -q "^pr view 12 --json " "$WORK/gh-calls"'
+view "{\"state\":\"OPEN\",\"mergedAt\":null,\"autoMergeRequest\":{\"mergeMethod\":\"SQUASH\",\"enabledAt\":\"$NOW\"},\"url\":\"https://github.com/acme/mavie-app/pull/11\"}"
+post "$(bash_call "gh pr merge 11 --disable-auto" "" "" "$MAVIE")"
+check "gh pr merge --disable-auto: nothing logged, no gh call" '[ -z "$OUT" ] && [ "$LINES" = "$BEFORE" ] && [ ! -e "$WORK/gh-calls" ]'
+OUTS=""
+view '{"state":"MERGED","mergedAt":"2020-01-01T10:00:00Z","autoMergeRequest":null,"url":"https://github.com/acme/mavie-app/pull/9"}'
+post "$(bash_call "gh pr merge 9 --squash 2>/dev/null; echo done" "done" "" "$MAVIE")"; OUTS="$OUTS$OUT"
+view '{"state":"OPEN","mergedAt":null,"autoMergeRequest":{"mergeMethod":"SQUASH","enabledAt":"2020-01-01T10:00:00Z"},"url":"https://github.com/acme/mavie-app/pull/11"}'
+post "$(bash_call "gh pr merge 11 --squash || true" "" "X Pull request acme/mavie-app#11 is not mergeable: the base branch policy prohibits the merge." "$MAVIE")"; OUTS="$OUTS$OUT"
+check "merge or auto-merge that gh pr view dates long before the call: nothing logged, no output" '[ -z "$OUTS" ] && [ "$LINES" = "$BEFORE" ]'
 MRB="http://gitlab.example.com:1080/acme/ai/innochat-frontend-new/-/merge_requests"
 cat > "$STORE/projects/chat-export.md" <<'MD'
 # Chat export
