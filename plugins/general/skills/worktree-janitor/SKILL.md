@@ -61,8 +61,8 @@ One line per chosen row: worktree removed or not, branch deleted or kept, with g
 - The main worktree is never listed. Rows come removable first, then prunable, then keep.
 - Default branch: `origin/HEAD`, else `master` or `main`. A commit counts as in it when the local branch or `origin/<name>` contains it.
 - **removable**: no keep reason applies, and one of: its branch has no commits beyond the default branch (merged, or never committed to); its detached HEAD is in the default branch; a merged PR or MR of the branch holds its current HEAD (squash merges): `PR #<n> merged` or `MR !<n> merged`; a local branch that contains the HEAD has such a PR or MR, such as `in <branch>, MR !<n> merged` (a stacked branch merged inside a bigger one).
-  - Merged PR or MR: its head commit is the branch's HEAD or a later commit of the branch. A GitLab MR also must target the default branch.
-  - Provider: glab when glab knows the host of `origin` (`gitlab.com`, or a host added with `glab auth login`, also a self-hosted one over http with a port), else gh. When the tool is missing or fails, the check is skipped without a message.
+  - Merged PR or MR: it targets the default branch, and its head commit is the branch's HEAD or a later commit of the branch.
+  - Provider: glab when glab knows the host of `origin` (`gitlab.com`, or a host added with `glab auth login`, also a self-hosted one over http with a port), else gh. Both ask the `origin` project (gh with `--repo <host>/<owner>/<repo>`), never another remote. When `origin` is missing or cannot be read, or the tool is missing or fails, the check is skipped without a message.
 - **prunable**: the directory is missing.
 - **keep**, with every reason that applies:
   - locked (often a running agent session), or this session runs in it;
@@ -70,8 +70,8 @@ One line per chosen row: worktree removed or not, branch deleted or kept, with g
   - `a Claude session used it <n> h ago`: a transcript changed within the idle limit, either under `<config dir>/projects/<folder name of the worktree path>/`, or anywhere with its last `cwd` inside the worktree (a session that moved there, or a subagent). Config dirs: `~/.claude` and `$CLAUDE_CONFIG_DIR`; the desktop app's sessions write to `~/.claude` too;
   - `active <n> h ago`: the worktree's HEAD reflog or index changed, or the worktree was created, within the idle limit;
   - uncommitted or untracked files;
-  - `ignored files git cannot restore: <names>`: ignored files other than rebuildable ones (`node_modules`, `.venv`, `venv`, `build`, `dist`, `.next`, `.nuxt`, `.output`, `__pycache__`, `.DS_Store`, tool caches, `Pods`, `DerivedData`, `coverage`, `test-results`, `playwright-report`, `.stryker-tmp`, `.husky/_` (husky writes it again on install), `*.pyc`, `*.tsbuildinfo`), such as `.env*`. A regular file with a byte-for-byte copy at the same path in the main worktree does not count; an ignored directory always counts;
-  - commits not in the default branch;
+  - `ignored files git cannot restore: <names>`: ignored files other than rebuildable ones (`node_modules`, `.venv`, `venv`, `build`, `dist`, `.next`, `.nuxt`, `.output`, `__pycache__`, `.DS_Store`, tool caches, `Pods`, `DerivedData`, `coverage`, `test-results`, `playwright-report`, `.stryker-tmp`, `.husky/_` (husky writes it again on install), `.specify/feature.json` (Spec Kit's pointer to the current feature folder), `*.pyc`, `*.tsbuildinfo`), such as `.env*`. A regular file with a byte-for-byte copy at the same path in the main worktree does not count; an ignored directory always counts;
+  - commits not in the default branch: `<n> commits not in <default>`. When the branch has a merged PR or MR (as for removable), the reason names it in place of the count, such as `MR !<n> merged`, and another reason keeps the worktree;
   - `could not check <what>: <error>`: a check failed to run, such as `lsof` missing.
 - Last activity: the newest of a process in it (`now`), a Claude transcript, the HEAD reflog, the index and the worktree's creation.
 - All checks except gh and glab are local and read-only. `git status` runs without optional locks, so a listing never rewrites the index or marks a worktree active.

@@ -20,10 +20,13 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 ORDER = {"removable": 0, "prunable": 1, "keep": 2}
+WORKERS = 8
 PR_TIMEOUT = 10
 LSOF_TIMEOUT = 30
 TAIL_BYTES = 65536
@@ -34,6 +37,7 @@ REBUILDABLE = {
     "Pods", "DerivedData", "coverage", ".nuxt", ".output", "test-results", "playwright-report", ".stryker-tmp",
 }
 REBUILDABLE_SUFFIXES = (".pyc", ".tsbuildinfo")
+REBUILDABLE_PAIRS = {(".husky", "_"), (".specify", "feature.json")}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"}
 CWD_FIELD = re.compile(rb'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
 
@@ -284,10 +288,12 @@ def usage(path, probe):
 
 
 def rebuildable(name):
-    """True for build output and caches, and for .husky/_, which husky writes again on install."""
+    """True for build output and caches, for .husky/_, which husky writes again on install,
+    and for .specify/feature.json, Spec Kit's pointer to the current feature folder."""
     parts = name.rstrip("/").split("/")
+    pairs = set(zip(parts, parts[1:]))
     return (any(p in REBUILDABLE for p in parts) or parts[-1].endswith(REBUILDABLE_SUFFIXES)
-            or (".husky", "_") in zip(parts, parts[1:]))
+            or not pairs.isdisjoint(REBUILDABLE_PAIRS))
 
 
 def same_file(path, main, name):
@@ -343,18 +349,26 @@ def glab_knows(host):
 class MergedPrs:
     """Finds the merged PR or MR of a branch at its current HEAD, or at a later commit of the branch.
 
-    glab serves a repo whose origin host glab knows, gh any other repo. An MR counts only when it merged
-    into the default branch. The first failure turns the check off for the repo, without a message.
+    glab serves a repo whose origin host glab knows, gh any other repo; both ask the origin project, and
+    without a readable origin the check is off. A PR or MR counts only when it merged into the default
+    branch. The first failure turns the check off for the repo, without a message,
+    and sets failed. Safe across threads: each branch and HEAD is asked once.
     """
 
     def __init__(self, repo, default):
         self.repo, self.default, self.seen = repo, default, {}
-        host, self.project = origin(repo)
-        self.gitlab = host if host and glab_knows(host) else None
-        self.on = shutil.which("glab" if self.gitlab else "gh") is not None
+        self.lock, self.key_locks, self.failed = threading.Lock(), {}, False
+        self.host, self.project = origin(repo)
+        self.gitlab = self.host if self.host and glab_knows(self.host) else None
+        self.on = self.host is not None and shutil.which("glab" if self.gitlab else "gh") is not None
 
     def reason(self, branch, head):
-        """Why head counts as merged: its branch's own PR or MR, else that of a local branch that contains head."""
+        """Why head counts as merged: its branch's own PR or MR, else that of a local branch that contains head.
+
+        None when the check is off, also for answers found before it turned off.
+        """
+        if not self.on:
+            return None
         if label := self.find(branch, head):
             return f"{label} merged"
         if not self.on:
@@ -373,8 +387,8 @@ class MergedPrs:
                                   f"?source_branch={q(branch, safe='')}&state=merged&per_page=20"]
             env = {"GITLAB_HOST": self.gitlab, "GLAB_NO_PROMPT": "1"}
         else:
-            cmd = ["gh", "pr", "list", "--head", branch, "--state", "merged",
-                   "--json", "number,url,headRefOid", "--limit", "20"]
+            cmd = ["gh", "pr", "list", "--repo", f"{self.host}/{self.project}", "--head", branch, "--state", "merged",
+                   "--json", "number,url,headRefOid,baseRefName", "--limit", "20"]
             env = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
         r = subprocess.run(cmd, cwd=self.repo, capture_output=True, text=True, timeout=PR_TIMEOUT,
                            env={**os.environ, **env})
@@ -382,9 +396,12 @@ class MergedPrs:
 
     def find(self, branch, head):
         """Return the label of the merged PR or MR, such as "PR #7" or "MR !116", else None. Asks once per branch and HEAD."""
-        if (branch, head) not in self.seen:
-            self.seen[branch, head] = self.lookup(branch, head)
-        return self.seen[branch, head]
+        with self.lock:
+            key_lock = self.key_locks.setdefault((branch, head), threading.Lock())
+        with key_lock:
+            if (branch, head) not in self.seen:
+                self.seen[branch, head] = self.lookup(branch, head)
+            return self.seen[branch, head]
 
     def lookup(self, branch, head):
         if not self.on:
@@ -394,16 +411,16 @@ class MergedPrs:
         except (OSError, subprocess.TimeoutExpired, ValueError):
             found = None
         if not isinstance(found, list):
-            self.on = False
+            self.on, self.failed = False, True
             return None
         for item in found:
             if self.gitlab:
-                if item.get("state") != "merged" or item.get("target_branch") != self.default:
+                if item.get("state") != "merged":
                     continue
-                oid, label = item.get("sha") or "", f"MR !{item.get('iid')}"
+                base, oid, label = item.get("target_branch"), item.get("sha"), f"MR !{item.get('iid')}"
             else:
-                oid, label = item.get("headRefOid") or "", f"PR #{item.get('number')}"
-            if oid == head or (oid and is_ancestor(self.repo, head, oid)):
+                base, oid, label = item.get("baseRefName"), item.get("headRefOid"), f"PR #{item.get('number')}"
+            if base == self.default and oid and (oid == head or is_ancestor(self.repo, head, oid)):
                 return label
         return None
 
@@ -439,12 +456,12 @@ def judge(repo, wt, refs, prs, probe):
     head = wt.get("HEAD", "")
     branch = wt.get("branch", "").removeprefix("refs/heads/") or None
     base = next((short for short, ref in refs if is_ancestor(repo, head, ref)), None)
-    if not reasons and base is None and branch is not None and refs:
-        merged = prs.reason(branch, head)
-        if merged is not None:
+    merged = prs.reason(branch, head) if refs and base is None and branch is not None else None
+    if merged is not None:
+        if not reasons:
             return "removable", merged, last
-
-    if not refs:
+        reasons.append(merged)
+    elif not refs:
         reasons.append("no default branch to compare with")
     elif base is None:
         short, ref = refs[0]
@@ -459,13 +476,25 @@ def judge(repo, wt, refs, prs, probe):
 
 
 def scan(arg, probe):
+    """Judge the linked worktrees of one repo, up to WORKERS at a time.
+
+    When a merge lookup fails during the run, every worktree is judged again with the check off,
+    so the order in which the threads ran never changes a verdict.
+    """
     entries = list_worktrees(arg)
     repo = entries[0]["path"]
     name, refs = default_refs(repo)
     prs = MergedPrs(repo, name)
+
+    def judge_one(wt):
+        return judge(repo, wt, refs, prs, probe)
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        judged = list(pool.map(judge_one, entries[1:]))
+    if prs.failed:
+        judged = list(map(judge_one, entries[1:]))
     rows = []
-    for wt in entries[1:]:
-        verdict, reason, last = judge(repo, wt, refs, prs, probe)
+    for wt, (verdict, reason, last) in zip(entries[1:], judged):
         rows.append({
             "path": wt["path"],
             "branch": wt.get("branch", "").removeprefix("refs/heads/") or None,

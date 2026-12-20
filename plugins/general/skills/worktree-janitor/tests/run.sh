@@ -17,16 +17,19 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 [ "${GH_MODE:-}" = fail ] && { echo "gh: not logged in" >&2; exit 1; }
-head=""
+head="" repo=""
 while [ $# -gt 0 ]; do
   [ "$1" = --head ] && { head="$2"; shift; }
+  [ "$1" = --repo ] && { repo="$2"; shift; }
   shift
 done
-if [ "$head" = squashed ]; then
-  printf '[{"number":7,"url":"https://github.invalid/o/r/pull/7","headRefOid":"%s"}]\n' "$SQUASHED_OID"
-else
-  echo '[]'
-fi
+[ "$repo" = github.invalid/o/r ] || { echo "gh: asked repo '$repo', not origin" >&2; exit 1; }
+pr() { printf '[{"number":%s,"url":"https://github.invalid/o/r/pull/%s","headRefOid":"%s","baseRefName":"%s"}]\n' "$1" "$1" "$2" "$3"; }
+case "$head" in
+  squashed) pr 7 "$SQUASHED_OID" master ;;
+  sidepr) pr 8 "$SIDEPR_OID" release ;;
+  *) echo '[]' ;;
+esac
 FAKE
 chmod +x "$WORK/bin/gh"
 cat > "$WORK/bin/glab" <<'FAKE'
@@ -40,11 +43,13 @@ prefix="projects/team%2Fweb%2Fapp/merge_requests?source_branch="
 [ "$1" = api ] && [ "${GITLAB_HOST:-}" = gitlab.invalid:1080 ] && [ "${2#"$prefix"}" != "$2" ] \
   || { echo "glab: unexpected call: $*" >&2; exit 1; }
 src="${2#"$prefix"}"
+echo "${src%%&*}" >> "${GLAB_LOG:-/dev/null}"
 mr() { printf '[{"iid":%s,"state":"merged","sha":"%s","target_branch":"%s"}]\n' "$1" "$2" "$3"; }
 case "${src%%&*}" in
   shipped) mr 116 "$SHIPPED_OID" master ;;
   sideways) mr 117 "$SIDEWAYS_OID" release ;;
   wave%2Fa) mr 120 "$WAVE_OID" master ;;
+  leftover) mr 118 "$LEFTOVER_OID" master ;;
   *) echo '[]' ;;
 esac
 FAKE
@@ -80,10 +85,12 @@ commit() { git -C "$1" commit -q --allow-empty -m "$2"; }
 R="$WORK/repo"
 WT="$WORK/wt"
 git init -q -b master "$R"
-printf 'build/\n.env*\n.nuxt/\n*.tsbuildinfo\n' > "$R/.gitignore"
-mkdir -p "$R/.husky" "$R/foo" && touch "$R/.husky/pre-commit" "$R/foo/README"
-git -C "$R" add .gitignore .husky foo
+printf 'build/\n.env*\n.nuxt/\n*.tsbuildinfo\n.specify/feature.json\n' > "$R/.gitignore"
+mkdir -p "$R/.husky" "$R/foo" "$R/.specify" && touch "$R/.husky/pre-commit" "$R/foo/README" "$R/.specify/constitution.md"
+git -C "$R" add .gitignore .husky foo .specify
 commit "$R" init
+git -C "$R" remote add origin git@github.invalid:o/r.git
+git -C "$R" remote add github https://github.invalid/someone/mirror.git
 commit "$R" second
 
 git -C "$R" worktree add -q -b merged "$WT/merged"
@@ -93,9 +100,10 @@ git -C "$R" worktree add -q -b fresh "$WT/fresh"
 mkdir "$WT/fresh/build" && touch "$WT/fresh/build/out.o"
 git -C "$R" worktree add -q -b nuxt "$WT/nuxt"
 mkdir -p "$WT/nuxt/.nuxt" && touch "$WT/nuxt/.nuxt/app.js" "$WT/nuxt/tsconfig.tsbuildinfo"
-for name in husky underscore; do
+for name in husky underscore speckit; do
   git -C "$R" worktree add -q -b "$name" "$WT/$name"
 done
+printf '{"feature_directory": "specs/001-x"}\n' > "$WT/speckit/.specify/feature.json"
 mkdir -p "$WT/husky/.husky/_" "$WT/underscore/foo/_"
 for dir in "$WT/husky/.husky/_" "$WT/underscore/foo/_"; do
   printf '*\n' > "$dir/.gitignore" && touch "$dir/h"
@@ -115,6 +123,9 @@ git -C "$R" worktree add -q -b squashed "$WT/squashed"
 commit "$WT/squashed" "squashed work"
 export SQUASHED_OID="$(git -C "$WT/squashed" rev-parse HEAD)"
 commit "$R" "squash of squashed work"
+git -C "$R" worktree add -q -b sidepr "$WT/sidepr"
+commit "$WT/sidepr" "side work"
+export SIDEPR_OID="$(git -C "$WT/sidepr" rev-parse HEAD)"
 
 cd "$WORK"
 
@@ -128,9 +139,12 @@ check "merged branch: removable" '[ "$(verdict merged)" = "removable: no commits
 check "branch without commits, ignored files only: removable" '[ "$(verdict fresh)" = "removable: no commits beyond master" ]'
 check "ignored .nuxt/ and *.tsbuildinfo: removable" '[ "$(verdict nuxt)" = "removable: no commits beyond master" ]'
 check "ignored .husky/_/: removable" '[ "$(verdict husky)" = "removable: no commits beyond master" ]'
+check "ignored .specify/feature.json: removable" '[ "$(verdict speckit)" = "removable: no commits beyond master" ]'
 check "ignored _/ outside .husky: keep" '[ "$(verdict underscore)" = "keep: ignored files git cannot restore: foo/_/" ]'
 check "detached HEAD in master: removable" '[ "$(verdict detached)" = "removable: detached HEAD in master" ]'
-check "squash-merged PR: removable" '[ "$(verdict squashed)" = "removable: PR #7 merged" ]'
+check "squash-merged PR, gh asked with --repo of origin (not the github remote): removable" \
+  '[ "$(verdict squashed)" = "removable: PR #7 merged" ]'
+check "PR merged into another branch than master: keep" '[ "$(verdict sidepr)" = "keep: 1 commit not in master" ]'
 check "untracked file: keep" '[ "$(verdict dirty)" = "keep: 1 uncommitted or untracked file" ]'
 check "unmerged commit: keep" '[ "$(verdict unmerged)" = "keep: 1 commit not in master" ]'
 check "detached HEAD with a commit: keep" '[ "$(verdict detached-ahead)" = "keep: detached HEAD with 1 commit not in master" ]'
@@ -159,11 +173,22 @@ git -C "$G" worktree add -q -b part "$WT/part"
 commit "$WT/part" "part work"
 export WAVE_OID="$(git -C "$G" commit-tree -p part -m "wave work" "part^{tree}")"
 git -C "$G" branch wave/a "$WAVE_OID"
+git -C "$G" worktree add -q -b part-copy "$WT/part-copy" part
+git -C "$G" worktree add -q -b leftover "$WT/leftover"
+commit "$WT/leftover" "leftover work"
+export LEFTOVER_OID="$(git -C "$WT/leftover" rev-parse HEAD)"
+touch "$WT/leftover/notes.txt"
+export GLAB_LOG="$WORK/glab.log"
 janitor --idle-hours 0 "$G"
+check "several merged branches in one run, each branch asked once" \
+  '[ "$(verdict part-copy)" = "removable: in wave/a, MR !120 merged" ] && [ -z "$(sort "$GLAB_LOG" | uniq -d)" ] && grep -qx "wave%2Fa" "$GLAB_LOG"'
+unset GLAB_LOG
 check "squash-merged MR: removable, nothing on stderr" \
   '[ "$CODE" = 0 ] && [ -z "$ERR" ] && [ "$(verdict shipped)" = "removable: MR !116 merged" ]'
 check "MR merged into another branch than master: keep" '[ "$(verdict sideways)" = "keep: 1 commit not in master" ]'
 check "HEAD inside a branch that merged as an MR: removable" '[ "$(verdict part)" = "removable: in wave/a, MR !120 merged" ]'
+check "merged MR and another keep reason: keep, the reason names the MR" \
+  '[ "$(verdict leftover)" = "keep: 1 uncommitted or untracked file; MR !118 merged" ]'
 GLAB_MODE=fail janitor --idle-hours 0 "$G"
 check "glab fails: squash-merged MR keeps, nothing on stderr" \
   '[ "$CODE" = 0 ] && [ -z "$ERR" ] && [ "$(verdict shipped)" = "keep: 1 commit not in master" ]'
