@@ -13,23 +13,27 @@ last_activity is "now", "<n> h ago", "<n> d ago" or null.
 """
 
 import argparse
+import filecmp
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
+import urllib.parse
 
 ORDER = {"removable": 0, "prunable": 1, "keep": 2}
-GH_TIMEOUT = 10
+PR_TIMEOUT = 10
 LSOF_TIMEOUT = 30
 TAIL_BYTES = 65536
 SHOWN_NAMES = 3
 REBUILDABLE = {
     "node_modules", ".venv", "venv", "build", "dist", ".next", "__pycache__", ".DS_Store",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".dart_tool", ".gradle", ".turbo", ".expo",
-    "Pods", "DerivedData", "coverage",
+    "Pods", "DerivedData", "coverage", ".nuxt", ".output", "test-results", "playwright-report", ".stryker-tmp",
 }
+REBUILDABLE_SUFFIXES = (".pyc", ".tsbuildinfo")
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"}
 CWD_FIELD = re.compile(rb'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
 
@@ -280,44 +284,127 @@ def usage(path, probe):
 
 
 def rebuildable(name):
+    """True for build output and caches, and for .husky/_, which husky writes again on install."""
     parts = name.rstrip("/").split("/")
-    return any(p in REBUILDABLE for p in parts) or parts[-1].endswith(".pyc")
+    return (any(p in REBUILDABLE for p in parts) or parts[-1].endswith(REBUILDABLE_SUFFIXES)
+            or (".husky", "_") in zip(parts, parts[1:]))
 
 
-def unrestorable_ignored(path):
+def same_file(path, main, name):
+    """True when name is a regular file in both worktrees with the same bytes."""
+    a, b = os.path.join(path, name), os.path.join(main, name)
+    try:
+        return (stat.S_ISREG(os.lstat(a).st_mode) and stat.S_ISREG(os.lstat(b).st_mode)
+                and filecmp.cmp(a, b, shallow=False))
+    except OSError:
+        return False
+
+
+def unrestorable_ignored(path, main):
+    """Ignored files of the worktree that are neither rebuildable nor a byte-for-byte copy of the main worktree's."""
     r = git(path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory")
     if r.returncode != 0:
         raise CheckError(r.stderr.strip() or "git ls-files failed")
-    return [n for n in r.stdout.split("\0") if n and not rebuildable(n)]
+    return [n for n in r.stdout.split("\0") if n and not rebuildable(n) and not same_file(path, main, n)]
+
+
+def origin(repo):
+    """Web host and project path of the origin remote, such as ("gitlab.example:1080", "team/app"), else (None, None).
+
+    Takes http(s) URLs with their port, and ssh URLs and scp-like git@host:team/app.git without one:
+    an ssh port is not part of the web host.
+    """
+    url = git(repo, "remote", "get-url", "origin").stdout.strip()
+    if "://" in url:
+        parts = urllib.parse.urlsplit(url)
+        host, path = parts.netloc.rpartition("@")[2], parts.path
+        if parts.scheme not in ("http", "https"):
+            host = host.partition(":")[0]
+    elif m := re.fullmatch(r"(?:[^@/]+@)?([^:/]+):(.+)", url):
+        host, path = m.groups()
+    else:
+        return None, None
+    path = path.strip("/").removesuffix(".git")
+    return (host.lower(), path) if host and path else (None, None)
+
+
+def glab_knows(host):
+    """True when glab has the host in its config: gitlab.com, or a host added with glab auth login."""
+    if shutil.which("glab") is None:
+        return False
+    try:
+        r = subprocess.run(["glab", "config", "get", "api_host", "--host", host],
+                           capture_output=True, text=True, timeout=PR_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and bool(r.stdout.strip())
 
 
 class MergedPrs:
-    """Finds a merged GitHub PR for a branch through gh. The first gh failure turns the check off for the repo."""
+    """Finds the merged PR or MR of a branch at its current HEAD, or at a later commit of the branch.
 
-    def __init__(self, repo):
-        self.repo = repo
-        self.on = shutil.which("gh") is not None
+    glab serves a repo whose origin host glab knows, gh any other repo. An MR counts only when it merged
+    into the default branch. The first failure turns the check off for the repo, without a message.
+    """
+
+    def __init__(self, repo, default):
+        self.repo, self.default, self.seen = repo, default, {}
+        host, self.project = origin(repo)
+        self.gitlab = host if host and glab_knows(host) else None
+        self.on = shutil.which("glab" if self.gitlab else "gh") is not None
+
+    def reason(self, branch, head):
+        """Why head counts as merged: its branch's own PR or MR, else that of a local branch that contains head."""
+        if label := self.find(branch, head):
+            return f"{label} merged"
+        if not self.on:
+            return None
+        r = git(self.repo, "for-each-ref", "--contains", head, "--format=%(objectname) %(refname:short)", "refs/heads")
+        for line in r.stdout.splitlines():
+            oid, _, other = line.partition(" ")
+            if other != branch and (label := self.find(other, oid)):
+                return f"in {other}, {label} merged"
+        return None
+
+    def query(self, branch):
+        if self.gitlab:
+            q = urllib.parse.quote
+            cmd = ["glab", "api", f"projects/{q(self.project, safe='')}/merge_requests"
+                                  f"?source_branch={q(branch, safe='')}&state=merged&per_page=20"]
+            env = {"GITLAB_HOST": self.gitlab, "GLAB_NO_PROMPT": "1"}
+        else:
+            cmd = ["gh", "pr", "list", "--head", branch, "--state", "merged",
+                   "--json", "number,url,headRefOid", "--limit", "20"]
+            env = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
+        r = subprocess.run(cmd, cwd=self.repo, capture_output=True, text=True, timeout=PR_TIMEOUT,
+                           env={**os.environ, **env})
+        return json.loads(r.stdout) if r.returncode == 0 else None
 
     def find(self, branch, head):
+        """Return the label of the merged PR or MR, such as "PR #7" or "MR !116", else None. Asks once per branch and HEAD."""
+        if (branch, head) not in self.seen:
+            self.seen[branch, head] = self.lookup(branch, head)
+        return self.seen[branch, head]
+
+    def lookup(self, branch, head):
         if not self.on:
             return None
         try:
-            r = subprocess.run(
-                ["gh", "pr", "list", "--head", branch, "--state", "merged",
-                 "--json", "number,url,headRefOid", "--limit", "20"],
-                cwd=self.repo, capture_output=True, text=True, timeout=GH_TIMEOUT,
-                env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
-            )
-            prs = json.loads(r.stdout) if r.returncode == 0 else None
+            found = self.query(branch)
         except (OSError, subprocess.TimeoutExpired, ValueError):
-            prs = None
-        if not isinstance(prs, list):
+            found = None
+        if not isinstance(found, list):
             self.on = False
             return None
-        for pr in prs:
-            oid = pr.get("headRefOid") or ""
+        for item in found:
+            if self.gitlab:
+                if item.get("state") != "merged" or item.get("target_branch") != self.default:
+                    continue
+                oid, label = item.get("sha") or "", f"MR !{item.get('iid')}"
+            else:
+                oid, label = item.get("headRefOid") or "", f"PR #{item.get('number')}"
             if oid == head or (oid and is_ancestor(self.repo, head, oid)):
-                return pr
+                return label
         return None
 
 
@@ -341,7 +428,7 @@ def judge(repo, wt, refs, prs, probe):
     elif changed := len(status.stdout.splitlines()):
         reasons.append(f"{changed} uncommitted or untracked file{'s' if changed != 1 else ''}")
     try:
-        ignored = unrestorable_ignored(path)
+        ignored = unrestorable_ignored(path, repo)
     except CheckError as e:
         reasons.append(f"could not check ignored files: {e}")
     else:
@@ -353,9 +440,9 @@ def judge(repo, wt, refs, prs, probe):
     branch = wt.get("branch", "").removeprefix("refs/heads/") or None
     base = next((short for short, ref in refs if is_ancestor(repo, head, ref)), None)
     if not reasons and base is None and branch is not None and refs:
-        pr = prs.find(branch, head)
-        if pr is not None:
-            return "removable", f"PR #{pr.get('number')} merged", last
+        merged = prs.reason(branch, head)
+        if merged is not None:
+            return "removable", merged, last
 
     if not refs:
         reasons.append("no default branch to compare with")
@@ -375,7 +462,7 @@ def scan(arg, probe):
     entries = list_worktrees(arg)
     repo = entries[0]["path"]
     name, refs = default_refs(repo)
-    prs = MergedPrs(repo)
+    prs = MergedPrs(repo, name)
     rows = []
     for wt in entries[1:]:
         verdict, reason, last = judge(repo, wt, refs, prs, probe)

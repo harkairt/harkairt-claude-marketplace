@@ -29,6 +29,26 @@ else
 fi
 FAKE
 chmod +x "$WORK/bin/gh"
+cat > "$WORK/bin/glab" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1 $2 $3 $4" = "config get api_host --host" ]; then
+  [ "$5" = gitlab.invalid:1080 ] && echo "$5"
+  exit 0
+fi
+[ "${GLAB_MODE:-}" = fail ] && { echo "glab: 401 Unauthorized" >&2; exit 1; }
+prefix="projects/team%2Fweb%2Fapp/merge_requests?source_branch="
+[ "$1" = api ] && [ "${GITLAB_HOST:-}" = gitlab.invalid:1080 ] && [ "${2#"$prefix"}" != "$2" ] \
+  || { echo "glab: unexpected call: $*" >&2; exit 1; }
+src="${2#"$prefix"}"
+mr() { printf '[{"iid":%s,"state":"merged","sha":"%s","target_branch":"%s"}]\n' "$1" "$2" "$3"; }
+case "${src%%&*}" in
+  shipped) mr 116 "$SHIPPED_OID" master ;;
+  sideways) mr 117 "$SIDEWAYS_OID" release ;;
+  wave%2Fa) mr 120 "$WAVE_OID" master ;;
+  *) echo '[]' ;;
+esac
+FAKE
+chmod +x "$WORK/bin/glab"
 
 PASS=0
 FAIL=0
@@ -60,8 +80,9 @@ commit() { git -C "$1" commit -q --allow-empty -m "$2"; }
 R="$WORK/repo"
 WT="$WORK/wt"
 git init -q -b master "$R"
-printf 'build/\n.env*\n' > "$R/.gitignore"
-git -C "$R" add .gitignore
+printf 'build/\n.env*\n.nuxt/\n*.tsbuildinfo\n' > "$R/.gitignore"
+mkdir -p "$R/.husky" "$R/foo" && touch "$R/.husky/pre-commit" "$R/foo/README"
+git -C "$R" add .gitignore .husky foo
 commit "$R" init
 commit "$R" second
 
@@ -70,6 +91,15 @@ commit "$WT/merged" "merged work"
 git -C "$R" merge -q --ff-only merged
 git -C "$R" worktree add -q -b fresh "$WT/fresh"
 mkdir "$WT/fresh/build" && touch "$WT/fresh/build/out.o"
+git -C "$R" worktree add -q -b nuxt "$WT/nuxt"
+mkdir -p "$WT/nuxt/.nuxt" && touch "$WT/nuxt/.nuxt/app.js" "$WT/nuxt/tsconfig.tsbuildinfo"
+for name in husky underscore; do
+  git -C "$R" worktree add -q -b "$name" "$WT/$name"
+done
+mkdir -p "$WT/husky/.husky/_" "$WT/underscore/foo/_"
+for dir in "$WT/husky/.husky/_" "$WT/underscore/foo/_"; do
+  printf '*\n' > "$dir/.gitignore" && touch "$dir/h"
+done
 git -C "$R" worktree add -q --detach "$WT/detached" master~1
 git -C "$R" worktree add -q -b dirty "$WT/dirty"
 touch "$WT/dirty/notes.txt"
@@ -96,6 +126,9 @@ check "repo is the main worktree, default branch master" \
 check "main worktree not listed" '! jq -e --arg r "$R" ".[0].worktrees[] | select(.path == \$r)" <<< "$OUT" > /dev/null'
 check "merged branch: removable" '[ "$(verdict merged)" = "removable: no commits beyond master" ]'
 check "branch without commits, ignored files only: removable" '[ "$(verdict fresh)" = "removable: no commits beyond master" ]'
+check "ignored .nuxt/ and *.tsbuildinfo: removable" '[ "$(verdict nuxt)" = "removable: no commits beyond master" ]'
+check "ignored .husky/_/: removable" '[ "$(verdict husky)" = "removable: no commits beyond master" ]'
+check "ignored _/ outside .husky: keep" '[ "$(verdict underscore)" = "keep: ignored files git cannot restore: foo/_/" ]'
 check "detached HEAD in master: removable" '[ "$(verdict detached)" = "removable: detached HEAD in master" ]'
 check "squash-merged PR: removable" '[ "$(verdict squashed)" = "removable: PR #7 merged" ]'
 check "untracked file: keep" '[ "$(verdict dirty)" = "keep: 1 uncommitted or untracked file" ]'
@@ -110,6 +143,30 @@ echo "# gh fails"
 GH_MODE=fail janitor --idle-hours 0 "$R"
 check "squash-merged branch: keep, nothing on stderr" \
   '[ "$CODE" = 0 ] && [ -z "$ERR" ] && [ "$(verdict squashed)" = "keep: 1 commit not in master" ]'
+
+echo "# GitLab origin over http with a port: glab finds merged MRs"
+G="$WORK/gitlab"
+git init -q -b master "$G"
+commit "$G" init
+git -C "$G" remote add origin http://gitlab.invalid:1080/team/web/app.git
+git -C "$G" worktree add -q -b shipped "$WT/shipped"
+commit "$WT/shipped" "shipped work"
+export SHIPPED_OID="$(git -C "$WT/shipped" rev-parse HEAD)"
+git -C "$G" worktree add -q -b sideways "$WT/sideways"
+commit "$WT/sideways" "sideways work"
+export SIDEWAYS_OID="$(git -C "$WT/sideways" rev-parse HEAD)"
+git -C "$G" worktree add -q -b part "$WT/part"
+commit "$WT/part" "part work"
+export WAVE_OID="$(git -C "$G" commit-tree -p part -m "wave work" "part^{tree}")"
+git -C "$G" branch wave/a "$WAVE_OID"
+janitor --idle-hours 0 "$G"
+check "squash-merged MR: removable, nothing on stderr" \
+  '[ "$CODE" = 0 ] && [ -z "$ERR" ] && [ "$(verdict shipped)" = "removable: MR !116 merged" ]'
+check "MR merged into another branch than master: keep" '[ "$(verdict sideways)" = "keep: 1 commit not in master" ]'
+check "HEAD inside a branch that merged as an MR: removable" '[ "$(verdict part)" = "removable: in wave/a, MR !120 merged" ]'
+GLAB_MODE=fail janitor --idle-hours 0 "$G"
+check "glab fails: squash-merged MR keeps, nothing on stderr" \
+  '[ "$CODE" = 0 ] && [ -z "$ERR" ] && [ "$(verdict shipped)" = "keep: 1 commit not in master" ]'
 
 echo "# where it runs"
 OUT="$(cd "$WT/fresh" && PATH="$WORK/bin:$PATH" python3 -B "$SCRIPT")"
@@ -145,15 +202,17 @@ check "git refuses a dirty or locked tree without --force" \
 echo "# in use, used lately, or holding files (idle limit 24 h)"
 enc() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
 admin() { git -C "$WT/$1" rev-parse --absolute-git-dir; }
-for name in idle new busy talked moved secret; do
+for name in idle new busy talked moved secret copied; do
   git -C "$R" worktree add -q -b "$name" "$WT/$name"
 done
+printf 'TOKEN=main\n' > "$R/.env.local"
 printf 'TOKEN=x\n' > "$WT/secret/.env.local"
+cp "$R/.env.local" "$WT/copied/.env.local"
 mkdir -p "$HOME/.claude/projects/$(enc "$WT/talked")" "$HOME/.claude/projects/-elsewhere"
 printf '{"type":"user","cwd":"/elsewhere"}\n' > "$HOME/.claude/projects/$(enc "$WT/talked")/s1.jsonl"
 printf '{"type":"user","cwd":"/elsewhere"}\n{"type":"user","cwd":"%s/sub"}\n' "$WT/moved" > "$HOME/.claude/projects/-elsewhere/s2.jsonl"
 OLD="$(date -v-3d +%Y%m%d%H%M)"
-for name in idle busy talked moved secret; do
+for name in idle busy talked moved secret copied; do
   touch -t "$OLD" "$(admin "$name")/logs/HEAD" "$(admin "$name")/index" "$(admin "$name")/commondir"
 done
 (cd "$WT/busy" && exec sleep 60) &
@@ -173,7 +232,10 @@ check "a process runs in it: keep" \
   '[ "$(verdict busy)" = "keep: in use by sleep (pid $BUSY)" ] && [ "$(last_activity busy)" = now ]'
 check "a Claude session started in it: keep" '[ "$(verdict talked)" = "keep: a Claude session used it 0 h ago" ]'
 check "a Claude session moved into it: keep" '[ "$(verdict moved)" = "keep: a Claude session used it 0 h ago" ]'
-check "an ignored .env file: keep" '[ "$(verdict secret)" = "keep: ignored files git cannot restore: .env.local" ]'
+check "an ignored .env file that differs from the main worktree's: keep" \
+  '[ "$(verdict secret)" = "keep: ignored files git cannot restore: .env.local" ]'
+check "an ignored .env file the main worktree has byte for byte: removable" \
+  '[ "$(verdict copied)" = "removable: no commits beyond master" ]'
 
 PY="$(python3 -c 'import sys; print(sys.executable)')"
 mkdir -p "$WORK/nolsof"
