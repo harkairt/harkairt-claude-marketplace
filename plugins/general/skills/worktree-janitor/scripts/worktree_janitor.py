@@ -31,13 +31,17 @@ PR_TIMEOUT = 10
 LSOF_TIMEOUT = 30
 TAIL_BYTES = 65536
 SHOWN_NAMES = 3
+FOLDER_FILE_LIMIT = 5000
 REBUILDABLE = {
     "node_modules", ".venv", "venv", "build", "dist", ".next", "__pycache__", ".DS_Store",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".dart_tool", ".gradle", ".turbo", ".expo",
     "Pods", "DerivedData", "coverage", ".nuxt", ".output", "test-results", "playwright-report", ".stryker-tmp",
+    "stryker-incremental.json",
 }
 REBUILDABLE_SUFFIXES = (".pyc", ".tsbuildinfo")
-REBUILDABLE_PAIRS = {(".husky", "_"), (".specify", "feature.json")}
+REBUILDABLE_PAIRS = {
+    (".husky", "_"), (".specify", "feature.json"), (".impeccable", "hook.cache.json"), ("reports", "mutation"),
+}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"}
 CWD_FIELD = re.compile(rb'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
 
@@ -289,7 +293,8 @@ def usage(path, probe):
 
 def rebuildable(name):
     """True for build output and caches, for .husky/_, which husky writes again on install,
-    and for .specify/feature.json, Spec Kit's pointer to the current feature folder."""
+    for .specify/feature.json, Spec Kit's pointer to the current feature folder, for impeccable's
+    .impeccable/hook.cache.json, and for Stryker's reports/mutation/ and stryker-incremental.json."""
     parts = name.rstrip("/").split("/")
     pairs = set(zip(parts, parts[1:]))
     return (any(p in REBUILDABLE for p in parts) or parts[-1].endswith(REBUILDABLE_SUFFIXES)
@@ -306,12 +311,39 @@ def same_file(path, main, name):
         return False
 
 
+def restorable(path, main, name):
+    """True when nothing is lost with the ignored entry name: each file in it is rebuildable or a byte-for-byte copy.
+
+    A folder is walked without following symlinks and without entering rebuildable subfolders; it stops at the
+    first file that fails, and a folder with more than FOLDER_FILE_LIMIT files, or one that cannot be read, fails.
+    """
+    if not name.endswith("/"):
+        return same_file(path, main, name)
+    top = os.path.join(path, name.rstrip("/"))
+    if os.path.islink(top):
+        return False
+    count = 0
+    try:
+        for dirpath, dirs, files in os.walk(top, onerror=raise_error):
+            rel = os.path.relpath(dirpath, path)
+            links = [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]
+            dirs[:] = [d for d in dirs if d not in links and not rebuildable(f"{rel}/{d}")]
+            for f in files + links:
+                count += 1
+                n = f"{rel}/{f}"
+                if count > FOLDER_FILE_LIMIT or not (rebuildable(n) or same_file(path, main, n)):
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def unrestorable_ignored(path, main):
-    """Ignored files of the worktree that are neither rebuildable nor a byte-for-byte copy of the main worktree's."""
+    """Ignored files and folders of the worktree that are neither rebuildable nor restorable from the main worktree."""
     r = git(path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory")
     if r.returncode != 0:
         raise CheckError(r.stderr.strip() or "git ls-files failed")
-    return [n for n in r.stdout.split("\0") if n and not rebuildable(n) and not same_file(path, main, n)]
+    return [n for n in r.stdout.split("\0") if n and not rebuildable(n) and not restorable(path, main, n)]
 
 
 def origin(repo):

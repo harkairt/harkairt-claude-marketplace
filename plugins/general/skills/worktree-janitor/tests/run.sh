@@ -85,7 +85,7 @@ commit() { git -C "$1" commit -q --allow-empty -m "$2"; }
 R="$WORK/repo"
 WT="$WORK/wt"
 git init -q -b master "$R"
-printf 'build/\n.env*\n.nuxt/\n*.tsbuildinfo\n.specify/feature.json\n' > "$R/.gitignore"
+printf 'build/\n.env*\n.nuxt/\n*.tsbuildinfo\n.specify/feature.json\ndata/\n.impeccable/\nreports/\n' > "$R/.gitignore"
 mkdir -p "$R/.husky" "$R/foo" "$R/.specify" && touch "$R/.husky/pre-commit" "$R/foo/README" "$R/.specify/constitution.md"
 git -C "$R" add .gitignore .husky foo .specify
 commit "$R" init
@@ -104,6 +104,19 @@ for name in husky underscore speckit; do
   git -C "$R" worktree add -q -b "$name" "$WT/$name"
 done
 printf '{"feature_directory": "specs/001-x"}\n' > "$WT/speckit/.specify/feature.json"
+mkdir -p "$R/data/sub" && printf 'a\n' > "$R/data/a.txt" && printf 'b\n' > "$R/data/sub/b.txt"
+git -C "$R" worktree add -q -b same-data "$WT/same-data"
+cp -R "$R/data" "$WT/same-data/data"
+git -C "$R" worktree add -q -b diff-data "$WT/diff-data"
+cp -R "$R/data" "$WT/diff-data/data" && printf 'changed\n' > "$WT/diff-data/data/sub/b.txt"
+for name in imp-cache imp-design mutants; do
+  git -C "$R" worktree add -q -b "$name" "$WT/$name"
+done
+mkdir -p "$WT/imp-cache/.impeccable" && printf '{}\n' > "$WT/imp-cache/.impeccable/hook.cache.json"
+mkdir -p "$WT/imp-design/.impeccable" && printf '{}\n' > "$WT/imp-design/.impeccable/design.json"
+cp "$WT/imp-cache/.impeccable/hook.cache.json" "$WT/imp-design/.impeccable/"
+mkdir -p "$WT/mutants/reports/mutation"
+printf '{}\n' > "$WT/mutants/reports/stryker-incremental.json" && printf '{}\n' > "$WT/mutants/reports/mutation/mutation.json"
 mkdir -p "$WT/husky/.husky/_" "$WT/underscore/foo/_"
 for dir in "$WT/husky/.husky/_" "$WT/underscore/foo/_"; do
   printf '*\n' > "$dir/.gitignore" && touch "$dir/h"
@@ -140,6 +153,15 @@ check "branch without commits, ignored files only: removable" '[ "$(verdict fres
 check "ignored .nuxt/ and *.tsbuildinfo: removable" '[ "$(verdict nuxt)" = "removable: no commits beyond master" ]'
 check "ignored .husky/_/: removable" '[ "$(verdict husky)" = "removable: no commits beyond master" ]'
 check "ignored .specify/feature.json: removable" '[ "$(verdict speckit)" = "removable: no commits beyond master" ]'
+check "ignored folder identical to the main worktree's: removable" \
+  '[ "$(verdict same-data)" = "removable: no commits beyond master" ]'
+check "ignored .impeccable/ with only hook.cache.json: removable" \
+  '[ "$(verdict imp-cache)" = "removable: no commits beyond master" ]'
+check "ignored reports/ with stryker-incremental.json and mutation/: removable" \
+  '[ "$(verdict mutants)" = "removable: no commits beyond master" ]'
+check "ignored .impeccable/ with design.json: keep" \
+  '[ "$(verdict imp-design)" = "keep: ignored files git cannot restore: .impeccable/" ]'
+check "the same folder with 1 different file: keep" '[ "$(verdict diff-data)" = "keep: ignored files git cannot restore: data/" ]'
 check "ignored _/ outside .husky: keep" '[ "$(verdict underscore)" = "keep: ignored files git cannot restore: foo/_/" ]'
 check "detached HEAD in master: removable" '[ "$(verdict detached)" = "removable: detached HEAD in master" ]'
 check "squash-merged PR, gh asked with --repo of origin (not the github remote): removable" \
