@@ -3,7 +3,7 @@
 - **Area:** <area slug: the file name in areas/ without .md>
 - **Repos:** <repo>, <repo>
 - **Branch:** <branch, optional>
-- **Status:** <In progress, Waiting, ...>
+- **Status:** <In progress, Waiting, Merged, follow-ups open: <what is open>, ...>
 - **Goal:** <what done looks like>
 - **Next action:** <the next concrete step>
 - **Blocked:** No

@@ -112,7 +112,10 @@ API_BODY = re.compile(r"(?:^|\s)(?:-[fF]|--field|--raw-field|--form|--input)(?:=
 API_SOURCE = re.compile(r"(?:^|\s)(?:-[fF]|--field|--raw-field)(?:=|\s+)[\"']?source_branch=([^\s\"']+)")
 API_AUTO = re.compile(r"\b(?:auto_merge|merge_when_pipeline_succeeds)=true\b")
 STATE_MERGED = re.compile(r"\"state\"\s*:\s*\"merged\"")
-STATE_AUTO = re.compile(r"\"merge_when_pipeline_succeeds\"\s*:\s*true")
+API_FAILED = re.compile(r"\(HTTP \d{3}\)|(?<![\w.:-])(?:401|403|404|405|406|409|422)(?![\w.:-])|Method Not Allowed"
+                        r"|cannot be merged|does not match|\"(?:message|error)\"\s*:|^\s*(?:glab: )?error\b",
+                        re.IGNORECASE | re.MULTILINE)
+STATE_AUTO =re.compile(r"\"merge_when_pipeline_succeeds\"\s*:\s*true")
 REDIRECT = re.compile(r"\s\d*[<>]")
 
 Project = collections.namedtuple("Project", "path title level area repos branch status next blocked problems text")
@@ -130,7 +133,7 @@ Where things go:
   - A 🪓 split of own-branch work needs the developer's yes: until then, keep it in 🧩 Gaps and propose the split in 🦾 Shall I?.
   - A subagent never captures: its final report lists each finding with repo, branch, evidence and the base-branch test result.
 - Not sure where it goes → inbox.md.
-- A finished project → move its file to archive/, and add its Completed date and its Outcome.
+- A finished project → move its file to archive/, and add its Completed date and its Outcome. Merged, but checks or decisions are open → Status "Merged, follow-ups open: <what is open>", and Next action is the first open follow-up.
 - After each decision → one line in today's daily note: `- HH:MM <repo>: <what>` (`date +%H:%M` gives the time). The plugin logs commits, PRs and MRs itself.
 
 Priorities:
@@ -196,14 +199,15 @@ def units(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def clip(text, max_lines, max_units):
-    """The text cut to the budgets, and its line count when it was cut (else None)."""
+def newest(text, max_lines, max_units):
+    """The heading line and the last lines that fit the budgets, in file order,
+    and the line count when lines were cut (else None)."""
     lines = text.splitlines()
-    kept, used = [], 0
-    for line in lines:
+    kept, used = [], units(lines[0]) + 1
+    for line in reversed(lines[1:]):
         cost = units(line) + 1
-        if len(kept) >= max_lines or used + cost > max_units:
-            return "\n".join(kept).rstrip(), len(lines)
+        if len(kept) + 1 >= max_lines or used + cost > max_units:
+            return "\n".join([lines[0]] + kept[::-1]).rstrip(), len(lines)
         kept.append(line)
         used += cost
     return text, None
@@ -548,9 +552,9 @@ def session_start(data):
     resources = read(os.path.join(folder, "RESOURCES.md"))
     lessons = section(uncomment(resources), "Lessons Learned") if resources is not None else None
     if lessons and len(lessons.splitlines()) > 1:
-        text, total = clip(lessons, LESSON_LINES, LESSON_UNITS)
+        text, total = newest(lessons, LESSON_LINES, LESSON_UNITS)
         if total:
-            text += "\n[Truncated: read the full section in RESOURCES.md, and keep lessons short.]"
+            text += "\n[Truncated: older lessons are in RESOURCES.md. Keep lessons short.]"
         out += ["", '<RESOURCES.md section="Lessons Learned">', text, "</RESOURCES.md>"]
 
     box = inbox(folder, areas)
@@ -810,8 +814,12 @@ def glab_mrs(command, output, cwd):
         url = next((u for u in shown if MR_IID.search(u).group(1) == iid), None)
         if STATE_MERGED.search(output):
             kind = "merged"
+        elif API_FAILED.search(output):
+            continue
         elif url and (STATE_AUTO.search(output) or API_AUTO.search(rest)):
             kind = "auto-merge"
+        elif method in ("PUT", "POST") and not API_AUTO.search(rest):
+            kind = "merged"
         else:
             continue
         events.append(("MR", kind, url or "!" + iid, "", None))
@@ -852,9 +860,11 @@ def pr_context(folder, noun, label, kind, ref, where, branch):
         return " or ".join(tilde(os.path.join(folder, p.path)) for p in chosen)
 
     if found and kind == "merged":
-        return head + (" Read {}, then compare its Goal with what is now done. Goal met: propose to the developer"
-                       " to move the file to archive/ with Completed {} and an Outcome, and move it only after"
-                       " their yes. Goal not met: update its Status and Next action.").format(
+        return head + (" Read {}, then compare its Goal with what is now done. Merged and nothing open: propose to the"
+                       " developer to move the file to archive/ with Completed {} and an Outcome, and move it only"
+                       " after their yes. Merged with open follow-ups: set Status to \"Merged, follow-ups open:"
+                       " <what is open>\", rewrite Next action to the first open follow-up, and remove steps that"
+                       " are done, such as \"merge\". Not merged: update its Status and Next action.").format(
             paths(found), datetime.date.today().isoformat())
     if found:
         return head + " Read {} and update its Status and Next action.".format(paths(found))

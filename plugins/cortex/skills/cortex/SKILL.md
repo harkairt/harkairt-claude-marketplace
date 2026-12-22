@@ -63,7 +63,7 @@ A subagent does not capture. It lists each finding outside its brief in its fina
    - No → the finding is about this session's own changes, so it is goal work. Examples: an own change that nobody checked, a skipped step of the session's own process (review, TDD, browser check), an open decision on new code, a bug in new code. Put it in the reply's 🧩 Gaps (what still blocks the goal), never in the inbox. Stop here.
    - A 🪓 split of own-branch work (the answer is no) needs the developer's yes first. Without the yes, keep the work in 🧩 Gaps and propose the split in the reply's 🦾 Shall I?. Capture it only after the yes. A split of work that also exists on the base branch needs no yes.
 2. Pick the destination:
-   - A status change of a project → Read its file in `projects/`, then Edit its Status, Next action, Blocked or Notes.
+   - A status change of a project → Read its file in `projects/`, then Edit its Status, Next action, Blocked or Notes. Merged, but checks or decisions are open → Status `Merged, follow-ups open: <what is open>`, Next action is the first open follow-up.
    - A new goal across sessions → a new `projects/<slug>.md` from `project.md`, with the Area from `area:` and the repo from `repo:`.
    - A lesson → one line under `## Lessons Learned` in `RESOURCES.md`.
    - Another destination that is obvious and exists, such as an area's status or a person → write it there.

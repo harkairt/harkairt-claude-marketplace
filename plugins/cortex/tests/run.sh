@@ -182,6 +182,11 @@ LONG="$(printf 'waiting on a long chain of reviews %.0s' $(seq 1 12))"
 for i in $(seq 1 120); do printf '# Project %s\n- **Priority:** 🟢 P%s\n- **Status:** %s\n- **Next action:** step %s of a long plan\n' "$i" "$((i % 2 + 3))" "$LONG" "$i" > "$BIG/projects/p$i.md"; done
 start "$BIG"
 check "120 projects: cut with a note, lines up to 300 characters, context under 10,000 units" 'grep -Eq "^\[Cut for space: [0-9]+ more projects \(.*⚪ P4: [0-9]+\)" <<< "$CTX" && grep -q "^Missing: areas/, archive/, RESOURCES.md, inbox.md" <<< "$CTX" && [ "$(block | python3 -I -c "import sys; print(max(map(len, sys.stdin.read().splitlines())))")" -le 300 ] && [ "$(printf %s "$CTX" | iconv -f UTF-8 -t UTF-16LE | wc -c)" -lt 20000 ]'
+LES="$WORK/lessons"
+mkdir -p "$LES"
+{ printf '# Resources\n\n## Lessons Learned\n'; for i in $(seq 1 60); do printf -- '- lesson %s\n' "$i"; done; printf '\n## Technical Reference\n- x\n'; } > "$LES/RESOURCES.md"
+start "$LES"
+check "60 lessons: heading, then the newest in file order, older ones in RESOURCES.md" '[ "$(grep -A1 "^## Lessons Learned$" <<< "$CTX" | tail -1)" != "- lesson 1" ] && grep -q "^- lesson 60$" <<< "$CTX" && ! grep -q "^- lesson 1$" <<< "$CTX" && [ "$(grep -n "^- lesson 59$" <<< "$CTX" | cut -d: -f1)" -lt "$(grep -n "^- lesson 60$" <<< "$CTX" | cut -d: -f1)" ] && grep -q "^\[Truncated: older lessons are in RESOURCES.md. Keep lessons short.\]$" <<< "$CTX" && [ "$(printf %s "$CTX" | iconv -f UTF-8 -t UTF-16LE | wc -c)" -lt 20000 ]'
 items() { grep '^- \[.\] ' <<< "$CTX"; }
 longest() { python3 -I -c "import sys; print(max(map(len, sys.stdin.read().splitlines())))"; }
 cat > "$STORE/inbox.md" <<MD
@@ -200,6 +205,7 @@ EXPECTED_OWN="Inbox items of repo mavie-app and branch fix/mha-444: check each. 
 - [ ] 2026-12-01 🐛 bug Own A — repo \`mavie-app\`, branch \`fix/mha-444\`, evidence \`a.ts:1\`
 - [ ] 2026-12-01 ❓ question Own B — repo \`acme/Mavie-App\`, branch \`fix/mha-444\` (same on develop), evidence \`b.ts:1\`"
 check "branch items: the open items of the repo and branch, after the inbox line, not other branches or repos" '[ "$(grep -A3 "^Inbox: " <<< "$CTX" | sed 1d)" = "$EXPECTED_OWN" ] && [ "$(items | wc -l | tr -d " ")" = 2 ]'
+check "merged, follow-ups open: named in the session start text, the template and the skill" 'grep -q "Merged, follow-ups open: <what is open>" <<< "$CTX" && grep -q "Merged, follow-ups open" "$HERE/../templates/project.md" && grep -q "Merged, follow-ups open: <what is open>" "$HERE/../skills/cortex/SKILL.md"'
 check "routing text: the base-branch test, own-branch splits and subagents" 'grep -q "^  - First the base-branch test: does it also exist on the base branch" <<< "$CTX" && grep -q "split of own-branch work needs the developer.s yes" <<< "$CTX" && grep -q "A subagent never captures" <<< "$CTX"'
 start "$STORE" startup "$INNO"
 check "branch items: none for this repo and branch, nothing printed" '! grep -q "^Inbox items" <<< "$CTX" && [ -z "$(items)" ]'
@@ -255,7 +261,7 @@ check "PR in a repo with no project: create one with the area of the repo" 'grep
 printf 'https://github.com/acme/mavie-app/pull/9\n' >> "$STORE/projects/mha-444.md"
 view "{\"state\":\"MERGED\",\"mergedAt\":\"$NOW\",\"autoMergeRequest\":null,\"url\":\"https://github.com/acme/mavie-app/pull/9\"}"
 post "$(bash_call "gh pr merge https://github.com/acme/mavie-app/pull/9" "" "" "$WORK")"
-ARCHIVE_ASK="then compare its Goal with what is now done. Goal met: propose to the developer to move the file to archive/ with Completed $TODAY and an Outcome, and move it only after their yes. Goal not met: update its Status and Next action."
+ARCHIVE_ASK="then compare its Goal with what is now done. Merged and nothing open: propose to the developer to move the file to archive/ with Completed $TODAY and an Outcome, and move it only after their yes. Merged with open follow-ups: set Status to \"Merged, follow-ups open: <what is open>\", rewrite Next action to the first open follow-up, and remove steps that are done, such as \"merge\". Not merged: update its Status and Next action."
 check "gh pr merge whose URL a project file has: names it, with the archive ask" '[ "$CTX" = "Cortex: PR merged https://github.com/acme/mavie-app/pull/9. Read $STORE/projects/mha-444.md, $ARCHIVE_ASK" ]'
 BEFORE="$LINES"
 view '{"state":"OPEN","mergedAt":null,"autoMergeRequest":null,"url":"https://github.com/acme/demo-app/pull/7"}'
@@ -337,6 +343,29 @@ post "$(bash_call "glab mr merge 145 -y" "! Pipeline status: running
 ✓ Auto-merge enabled
 $MRB/145" "" "$INNO")"
 check "glab mr merge while the pipeline runs: set to auto-merge, no context" 'grep -q "innochat-frontend-new: MR set to auto-merge $MRB/145$" <<< "$LAST" && [ -z "$OUT" ]'
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/153/merge -f squash=true -f sha=abc | jq -r '[.state, .merged_at] | @tsv'" "$(printf 'merged\t2026-12-22T10:00:00.000Z')" "" "$INNO")"
+check "glab api merge, jq @tsv output: logged" 'grep -q "innochat-frontend-new: MR merged !153$" <<< "$LAST"'
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/154/merge -f squash=true | jq -r .state" "merged" "" "$INNO")"
+check "glab api merge, plain jq -r output: logged" 'grep -q "innochat-frontend-new: MR merged !154$" <<< "$LAST"'
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/155/merge | jq '{state, merged_at}'" '{
+  "state": "merged",
+  "merged_at": "2026-12-22T10:00:00.000Z"
+}' "" "$INNO")"
+check "glab api merge, jq object output: logged" 'grep -q "innochat-frontend-new: MR merged !155$" <<< "$LAST"'
+post "$(bash_call "cd some/worktree && glab api --method PUT \"projects/:fullpath/merge_requests/160/merge\" -f squash=true" "" "" "$INNO")"
+check "glab api merge, no output at all: logged" 'grep -q "innochat-frontend-new: MR merged !160$" <<< "$LAST"'
+post "$(bash_call "glab api -X POST projects/98/merge_requests/161/merge" "unrelated text" "" "$INNO")"
+check "glab api POST merge, output without a failure sign: logged" 'grep -q "innochat-frontend-new: MR merged !161$" <<< "$LAST"'
+BEFORE="$LINES"
+OUTS=""
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/170/merge | jq -r .state" "" "glab: 405 Method Not Allowed (HTTP 405)" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/171/merge | jq -r .message" "Branch cannot be merged" "" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/172/merge -f sha=x" "SHA does not match HEAD of source branch: abc" "" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/173/merge" '{"message":"406 Not Acceptable"}' "" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/174/merge" '{"error":"x"}' "" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/175/merge" "" "glab: 409 Conflict (HTTP 409)" "$INNO")"; OUTS="$OUTS$OUT"
+post "$(bash_call "glab api -X PUT projects/98/merge_requests/176/merge" "422 Unprocessable" "" "$INNO")"; OUTS="$OUTS$OUT"
+check "glab api merge with a failure sign: nothing logged, no output" '[ -z "$OUTS" ] && [ "$LINES" = "$BEFORE" ]'
 BEFORE="$LINES"
 OUTS=""
 post "$(bash_call "glab mr create --fill --yes" "" "ERROR: Another open merge request already exists for this source branch: !143" "$INNO")"; OUTS="$OUTS$OUT"
