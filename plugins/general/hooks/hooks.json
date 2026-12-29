@@ -31,6 +31,18 @@
           }
         ]
       }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "manual|auto",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}\"/hooks/pre-compact.md",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
